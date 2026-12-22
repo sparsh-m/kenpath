@@ -14,6 +14,7 @@ COPY --from=build /app/.next/static ./.next/static
 # for the setup command, which runs outside the built app
 COPY --from=build /app/node_modules/postgres ./node_modules/postgres
 COPY --from=build /app/scripts ./scripts
+RUN mkdir -p /data/uploads && chown node:node /data/uploads
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]

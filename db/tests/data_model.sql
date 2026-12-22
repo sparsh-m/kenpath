@@ -21,6 +21,8 @@ BEGIN
   ASSERT (SELECT password_hash = crypt('Demo@12345', password_hash) FROM users WHERE staff_id='ADM001'), 'password verifies';
   ASSERT NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND column_name LIKE '%\_mr'), 'database is English only';
   ASSERT NOT EXISTS (SELECT 1 FROM categories WHERE cardinality(checklist) = 0 OR array_to_string(checklist,'') ~ '[\u0900-\u097F]'), 'checklists in English';
+  ASSERT (SELECT count(*) FROM complaints) = 16, 'demo complaints seeded once';
+  ASSERT NOT EXISTS (SELECT 1 FROM complaints c JOIN wards w ON w.code = c.ward WHERE NOT ST_Intersects(w.boundary, c.location)), 'each complaint lies in its ward';
   ASSERT (SELECT count(*) FROM rules) = 41, '41 rules';
   ASSERT NOT EXISTS (SELECT 1 FROM rules x WHERE NOT EXISTS (SELECT 1 FROM rule_complaint_types t WHERE t.rule=x.key)), 'every rule applies to some type';
   ASSERT NOT EXISTS (SELECT 1 FROM rules WHERE checked OR length(text) < 100), 'unchecked and not empty';

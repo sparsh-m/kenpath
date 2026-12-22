@@ -9,5 +9,8 @@ export WARDPRAVAH_TEST_URL=http://127.0.0.1:3100
 trap 'docker compose down -v --rmi local >/dev/null 2>&1' EXIT
 docker compose down -v >/dev/null 2>&1
 docker compose up -d --build --wait web
+docker compose exec -T web node scripts/seed.mjs
+docker compose exec -T web node scripts/seed.mjs   # a second run must change nothing
 docker compose exec -T db psql -U postgres -d wardpravah -f - < db/tests/data_model.sql
+python3 tests/filing.py
 python3 tests/sign_in.py

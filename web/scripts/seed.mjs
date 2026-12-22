@@ -1,0 +1,102 @@
+// Demo staff, citizens and complaints, all invented. Safe to run again.
+//   docker compose exec web node scripts/seed.mjs
+// Never run it where real people use the app: the staff password is public.
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { crc32, deflateSync } from 'node:zlib';
+import postgres from 'postgres';
+
+const PASSWORD = 'Demo@12345';
+const DEMO_WARDS = ['K/W', 'G/N'];
+const sql = postgres(process.env.DATABASE_URL);
+const uploads = process.env.UPLOAD_DIR ?? '/data/uploads';
+
+async function addStaff(tx, role, staffId, name, designation, department, wards) {
+  const [user] = await tx`
+    INSERT INTO users (role, name, staff_id, password_hash, designation, department)
+    VALUES (${role}, ${name}, ${staffId}, crypt(${PASSWORD}, gen_salt('bf', 12)), ${designation}, ${department})
+    ON CONFLICT (staff_id) DO NOTHING RETURNING id`;
+  if (!user) return;
+  for (const ward of wards) await tx`INSERT INTO user_wards (user_id, ward) VALUES (${user.id}, ${ward})`;
+  await tx`INSERT INTO audit_log (actor, action, target) VALUES ('server', 'account_created', ${staffId})`;
+}
+
+/** A small one-colour PNG, standing in for a photograph. */
+function placeholder([r, g, b]) {
+  const size = 64;
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const header = Buffer.from([0, 0, 0, size, 0, 0, 0, size, 8, 2, 0, 0, 0]);
+  const row = Buffer.from([0, ...Array(size).fill([r, g, b]).flat()]);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(Buffer.concat(Array(size).fill(row)))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+const COMPLAINTS = [
+  'रस्त्यावर मोठा खड्डा पडला आहे.',
+  'Water has been leaking from the pipe since morning.',
+  'गटार तुंबले आहे आणि पाणी रस्त्यावर येत आहे.',
+  'Garbage has not been lifted for three days.',
+  'पथदिवा बंद आहे, रात्री अंधार असतो.',
+  'A tree branch is hanging over the footpath.',
+  null,
+  'फेरीवाल्यांनी पदपथ अडवला आहे.',
+];
+
+try {
+  await sql.begin(async (tx) => {
+    await addStaff(tx, 'administrator', 'ADM001', 'Demo Administrator', 'administrator', null, []);
+    await addStaff(tx, 'complaint_officer', 'CO001', 'Demo Complaint Officer', 'complaint_officer', null, DEMO_WARDS);
+    await addStaff(tx, 'ward_officer', 'WO001', 'Demo Ward Officer K/W', 'assistant_commissioner', null, ['K/W']);
+    await addStaff(tx, 'ward_officer', 'WO002', 'Demo Ward Officer G/N', 'assistant_commissioner', null, ['G/N']);
+    const departments = await tx`SELECT code, name, field_designation FROM departments WHERE NOT outside_agency ORDER BY code`;
+    for (const [i, d] of departments.entries()) {
+      const id = 'FO' + String(i + 1).padStart(3, '0');
+      await addStaff(tx, 'field_officer', id, `Demo ${d.name} officer`, d.field_designation, d.code, DEMO_WARDS);
+    }
+  });
+
+  const [{ count }] = await sql`SELECT count(*)::int AS count FROM complaints`;
+  if (count === 0) {
+    await mkdir(uploads, { recursive: true });
+    // Points inside each demo ward; the seed makes them the same every time.
+    const points = await sql`
+      SELECT w.code::text AS ward, ST_X(p.geom) AS lng, ST_Y(p.geom) AS lat
+        FROM wards w, LATERAL ST_Dump(ST_GeneratePoints(w.boundary, ${COMPLAINTS.length}, 7)) p
+       WHERE w.code::text = ANY(${DEMO_WARDS})`;
+    for (const [i, point] of points.entries()) {
+      const photo = placeholder([(i * 53) % 200, 120, (i * 31) % 200]);
+      const id = randomUUID();
+      await writeFile(`${uploads}/${id}`, photo);
+      await sql.begin(async (tx) => {
+        const phone = `+9190000000${String(i % 6).padStart(2, '0')}`;
+        const [citizen] = await tx`
+          INSERT INTO users (role, whatsapp_number) VALUES ('citizen', ${phone})
+          ON CONFLICT (whatsapp_number) DO UPDATE SET whatsapp_number = excluded.whatsapp_number RETURNING id`;
+        const [complaint] = await tx`
+          INSERT INTO complaints (tracking_number, citizen_id, description, location, ward, suggestion, created_at)
+          VALUES ('WP-' || to_char(now(), 'YYYY') || '-' || lpad(nextval('tracking_numbers')::text, 6, '0'),
+                  ${citizen.id}, ${COMPLAINTS[i % COMPLAINTS.length]},
+                  ST_SetSRID(ST_Point(${point.lng}, ${point.lat}), 4326), ${point.ward}::ward_code, 'off',
+                  now() - make_interval(hours => ${i * 7}))
+          RETURNING id`;
+        await tx`INSERT INTO complaint_photos (id, complaint_id, content_type, bytes, sha256)
+                 VALUES (${id}, ${complaint.id}, 'image/png', ${photo.length}, ${createHash('sha256').update(photo).digest()})`;
+      });
+    }
+    console.log(`Added ${points.length} demo complaints.`);
+  }
+  console.log(`Demo staff are present; their password is ${PASSWORD}.`);
+} finally {
+  await sql.end();
+}

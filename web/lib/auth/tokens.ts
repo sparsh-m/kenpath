@@ -7,7 +7,7 @@ export const ACCESS_SECONDS = 15 * 60;
 export const SESSION_SECONDS = 4 * 60 * 60;
 
 const ISSUER = 'wardpravah';
-const AUDIENCE = 'wardpravah-staff';
+const AUDIENCE = 'wardpravah'; // staff and citizens; the database says which
 
 // Kept on globalThis so that the proxy and the pages sign and check with the same key.
 const keys = globalThis as unknown as { jwtKey?: Uint8Array };

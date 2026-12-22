@@ -1,6 +1,6 @@
 # WardPravah
 
-A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules), staff sign-in with roles, an administrator panel with an audit log, and a screen listing the complaint types, all in Marathi and English. There is no complaint filing or citizen sign-in yet.
+A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules), staff sign-in with roles, an administrator panel with an audit log, citizen complaint filing, and a screen listing the complaint types, all in Marathi and English. Officers cannot work on complaints yet.
 
 ## Run
 
@@ -12,7 +12,13 @@ The defaults work for a local run. To change the database passwords, token key o
 docker compose up -d --build --wait web
 ```
 
-Then open http://127.0.0.1:3000. This also starts the database and applies the migrations.
+This also starts the database and applies the migrations. Then add the demo staff and complaints, and open http://127.0.0.1:3000:
+
+```sh
+docker compose exec web node scripts/seed.mjs
+```
+
+The seed command is for demonstration only: its staff password is public.
 
 PostgreSQL is then on `127.0.0.1:5433`, database `wardpravah`, user `postgres`, password `localdev` (set `POSTGRES_PASSWORD` before the first run to change it).
 
@@ -31,6 +37,15 @@ Before putting this online:
 - Serve it over HTTPS and set `COOKIE_SECURE=true`. It is off by default so that sign-in works on a local `http` address.
 - Put it behind a reverse proxy that sets `X-Forwarded-For`. Without one, the limit on wrong tries per network address can be got around by sending that header.
 - Change or remove the demo accounts.
+
+## Citizen filing
+
+At `/report`, a citizen signs in with a mobile number, adds 1 to 3 photos and an optional description, and submits. The location comes from the phone; if that fails, the citizen taps the map. The database works out the ward. The citizen gets a tracking number.
+
+- **The sign-in code is shown on the screen.** No message is sent, so anyone can claim any number. Set `CITIZEN_DEMO_CODE=false` anywhere real.
+- With `OPENROUTER_API_KEY` set, the Jev decision model then suggests the complaint type. The suggestion decides nothing, and filing works without it. The photos and description are sent to OpenRouter.
+- Map tiles come from [OpenStreetMap](https://operations.osmfoundation.org/policies/tiles/), whose free tiles are only for light use.
+- Phones give their location only to pages served over HTTPS or from the device itself.
 
 ## Audit log
 
@@ -65,6 +80,6 @@ This is a demonstration, not an official BMC system.
 - Deadlines, checklists, designations, Marathi translations and staff are invented.
 - The P/East and K/North ward boundaries are approximations.
 - The rule extracts have not been checked against the printed law and may be out of date.
-- Demo staff IDs include `ADM001`, `CO001`, `WO001` and `FO001`; all use the password `Demo@12345`.
+- After seeding, demo staff IDs include `ADM001`, `CO001`, `WO001` and `FO001`; all use the password `Demo@12345`.
 
 Ward boundaries are credited in `db/data/SOURCE.md`.

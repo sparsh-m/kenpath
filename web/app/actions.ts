@@ -2,6 +2,7 @@
 
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { getCitizen } from '@/lib/auth/citizen';
 import { endSession } from '@/lib/auth/session';
 import { clientAddress, getStaff } from '@/lib/auth/staff';
 import { ACCESS_COOKIE, REFRESH_COOKIE } from '@/lib/auth/tokens';
@@ -14,8 +15,10 @@ export async function setLanguage(form: FormData) {
 
 export async function signOut() {
   const jar = await cookies();
-  await endSession(jar.get(REFRESH_COOKIE)?.value, (await getStaff())?.sessionId, await clientAddress());
+  const citizen = await getCitizen();
+  const sessionId = (await getStaff())?.sessionId ?? citizen?.sessionId;
+  await endSession(jar.get(REFRESH_COOKIE)?.value, sessionId, await clientAddress());
   jar.delete(ACCESS_COOKIE);
   jar.delete(REFRESH_COOKIE);
-  redirect('/sign-in');
+  redirect(citizen ? '/report' : '/sign-in');
 }

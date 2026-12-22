@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Noto_Sans_Devanagari } from 'next/font/google';
 import Link from 'next/link';
+import { getCitizen } from '@/lib/auth/citizen';
 import { getStaff } from '@/lib/auth/staff';
 import { getI18n } from '@/lib/i18n';
 import { setLanguage, signOut } from './actions';
@@ -17,6 +18,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const { lang, t } = await getI18n();
   const staff = await getStaff();
+  const citizen = staff ? null : await getCitizen();
 
   return (
     <html lang={lang} className={font.variable}>
@@ -56,9 +58,23 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 </form>
               </>
             ) : (
-              <Link href="/sign-in" prefetch={false} className="min-h-8 underline">
-                {t('staffSignIn')}
-              </Link>
+              <>
+                <Link href="/report" prefetch={false} className="min-h-8 underline">
+                  {t('reportProblem')}
+                </Link>
+                {citizen ? (
+                  <>
+                    <span>{citizen.phone}</span>
+                    <form action={signOut}>
+                      <button className="min-h-8 underline">{t('signOut')}</button>
+                    </form>
+                  </>
+                ) : (
+                  <Link href="/sign-in" prefetch={false} className="min-h-8 underline">
+                    {t('staffSignIn')}
+                  </Link>
+                )}
+              </>
             )}
           </nav>
         </header>
