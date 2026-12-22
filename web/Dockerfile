@@ -11,6 +11,9 @@ WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
+# for the setup command, which runs outside the built app
+COPY --from=build /app/node_modules/postgres ./node_modules/postgres
+COPY --from=build /app/scripts ./scripts
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]

@@ -8,3 +8,8 @@ export function db() {
   if (!url) throw new Error('DATABASE_URL is not set');
   return (globalForDb.sql ??= postgres(url));
 }
+
+/** Runs `work` in one transaction. */
+export function transaction<T>(work: (sql: postgres.Sql) => Promise<T>) {
+  return db().begin((tx) => work(tx as unknown as postgres.Sql)) as Promise<T>;
+}

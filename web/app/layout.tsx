@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { Noto_Sans_Devanagari } from 'next/font/google';
+import Link from 'next/link';
+import { getStaff } from '@/lib/auth/staff';
 import { getI18n } from '@/lib/i18n';
-import { setLanguage } from './actions';
+import { setLanguage, signOut } from './actions';
 import './globals.css';
 
 // Downloaded when the app is built and then served by the app itself.
@@ -14,6 +16,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const { lang, t } = await getI18n();
+  const staff = await getStaff();
 
   return (
     <html lang={lang} className={font.variable}>
@@ -39,6 +42,25 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               ))}
             </form>
           </div>
+          <nav className="mx-auto flex max-w-3xl flex-wrap items-center justify-end gap-x-4 px-4 pb-2 text-sm">
+            {staff ? (
+              <>
+                <span>
+                  {staff.name} · {staff.staffId}
+                </span>
+                <Link href="/change-password" prefetch={false} className="underline">
+                  {t('changePassword')}
+                </Link>
+                <form action={signOut}>
+                  <button className="min-h-8 underline">{t('signOut')}</button>
+                </form>
+              </>
+            ) : (
+              <Link href="/sign-in" prefetch={false} className="min-h-8 underline">
+                {t('staffSignIn')}
+              </Link>
+            )}
+          </nav>
         </header>
         <main className="mx-auto max-w-3xl px-4 py-6">{children}</main>
         <footer className="mx-auto max-w-3xl px-4 pb-6 text-sm text-slate-600">{t('demoNotice')}</footer>

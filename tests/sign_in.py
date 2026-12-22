@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Sign-in and role tests against the running app. Needs `docker compose up -d --build --wait web`.
+Creates accounts whose IDs start with TEST and removes them afterwards."""
+import base64, html, re, subprocess, time, urllib.error, urllib.request, uuid
+
+BASE = 'http://127.0.0.1:3000'
+
+
+def psql(sql):
+    return subprocess.check_output(['docker', 'compose', 'exec', '-T', 'db', 'psql', '-U', 'postgres', '-d', 'wardpravah',
+                                    '-v', 'ON_ERROR_STOP=1', '-tAc', sql]).decode().strip()
+
+
+def cleanup():
+    psql("DELETE FROM users WHERE staff_id LIKE 'TEST%'; DELETE FROM sign_in_failures WHERE address LIKE 'test-%'")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+class Browser:
+    """Posts forms the way a browser without JavaScript does."""
+
+    def __init__(self, address=None):
+        self.cookies = {'lang': 'en'}
+        self.address = address or f'test-{uuid.uuid4().hex[:8]}'
+        self.set_cookie_headers = []
+        self.opener = urllib.request.build_opener(NoRedirect)
+
+    def request(self, path, data=None, content_type=None):
+        headers = {'Cookie': '; '.join(f'{k}={v}' for k, v in self.cookies.items()),
+                   'X-Forwarded-For': self.address, 'Origin': BASE}
+        if content_type:
+            headers['Content-Type'] = content_type
+        try:
+            response = self.opener.open(urllib.request.Request(BASE + path, data=data, headers=headers))
+        except urllib.error.HTTPError as error:
+            response = error
+        for header in response.headers.get_all('Set-Cookie') or []:
+            self.set_cookie_headers.append(header)
+            name, value = header.split(';')[0].split('=', 1)
+            if value:
+                self.cookies[name] = value
+            else:
+                self.cookies.pop(name, None)
+        return response.status, response.headers.get('Location'), response.read().decode()
+
+    def get(self, path):
+        return self.request(path)
+
+    def form(self, path, having):
+        """Hidden fields of the first form on the page that contains `having`."""
+        status, _, page = self.get(path)
+        assert status == 200, (path, status)
+        for body in re.findall(r'<form[^>]*>(.*?)</form>', page, re.S):
+            if having in body:
+                fields = []
+                for tag in re.findall(r'<input type="hidden"[^>]*>', body):
+                    name = re.search(r'name="([^"]*)"', tag).group(1)
+                    value = re.search(r'value="([^"]*)"', tag)
+                    fields.append((html.unescape(name), html.unescape(value.group(1)) if value else ''))
+                return fields
+        raise AssertionError(f'no form with {having} on {path}')
+
+    def post(self, path, fields):
+        boundary = uuid.uuid4().hex
+        body = ''.join(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in fields)
+        return self.request(path, (body + f'--{boundary}--\r\n').encode(), f'multipart/form-data; boundary={boundary}')
+
+    def sign_in(self, staff_id, password):
+        fields = self.form('/sign-in', 'name="staffId"')
+        return self.post('/sign-in', fields + [('staffId', staff_id), ('password', password)])
+
+    def change_password(self, current, new):
+        fields = self.form('/change-password', 'name="current"')
+        return self.post('/change-password', fields + [('current', current), ('next', new), ('again', new)])
+
+
+def redirects_to(result, path):
+    status, location, _ = result
+    return status in (303, 307) and location is not None and location.split('?')[0].split(';')[0].endswith(path)
+
+
+def signed_in(browser):
+    return 'access' in browser.cookies and 'refresh' in browser.cookies
+
+
+def temp_password(page):
+    return re.search(r'<code>([^<]+)</code>', page).group(1)
+
+
+passed = 0
+
+
+def check(ok, what):
+    global passed
+    assert ok, what
+    passed += 1
+    print('ok  ', what)
+
+
+def main():
+    cleanup()
+    anonymous = Browser()
+    for path in ['/admin', '/field-officer', '/ward-officer', '/complaint-officer', '/change-password']:
+        check(redirects_to(anonymous.get(path), '/sign-in'), f'signed out: {path} sends to sign-in')
+
+    out = subprocess.check_output(['docker', 'compose', 'exec', '-T', 'web', 'node', 'scripts/admin.mjs', 'TESTADM', 'Test Admin']).decode()
+    first = re.search(r'for TESTADM: (\S+)', out).group(1)
+    admin = Browser()
+    result = admin.sign_in('testadm', first)
+    check(signed_in(admin) and redirects_to(result, '/change-password'), 'setup command makes an administrator who must change the password')
+    cookie_lines = [h.lower() for h in admin.set_cookie_headers if h.startswith(('access=', 'refresh='))]
+    check(cookie_lines and all('httponly' in h and 'samesite=lax' in h for h in cookie_lines), 'token cookies are HttpOnly and SameSite')
+    check(redirects_to(admin.get('/admin'), '/change-password'), 'nothing else opens before the password is changed')
+    check('at least 10' in admin.change_password(first, 'short')[2], 'short password refused')
+    check(redirects_to(admin.change_password(first, 'test-admin-password'), '/admin'), 'password changed')
+    check(admin.get('/admin')[0] == 200, 'administrator opens the panel')
+
+    create = admin.form('/admin', 'name="wards"')
+    new = create + [('staffId', 'TESTFO'), ('name', 'Test Officer'), ('role', 'field_officer'), ('department', 'water_supply'), ('wards', 'K/W')]
+    page = admin.post('/admin', new)[2]
+    temporary = temp_password(page)
+    check(psql("SELECT designation, must_change_password FROM users WHERE staff_id='TESTFO'") == 'junior_engineer|t', 'administrator adds a field officer')
+    check('already in use' in admin.post('/admin', new)[2], 'duplicate staff ID refused')
+
+    officer = Browser()
+    officer.sign_in('TESTFO', temporary)
+    officer.change_password(temporary, 'officer-password-1')
+    status, _, page = officer.get('/field-officer')
+    check(status == 200 and 'K/West Ward' in page, 'field officer sees own home and ward')
+    for path in ['/admin', '/ward-officer', '/complaint-officer']:
+        check(redirects_to(officer.get(path), '/field-officer'), f'field officer: {path} is refused')
+    officer.post('/admin', [(k, v) for k, v in new if k != 'staffId'] + [('staffId', 'TESTSNEAK')])
+    check(psql("SELECT count(*) FROM users WHERE staff_id='TESTSNEAK'") == '0', 'field officer cannot call the admin action')
+
+    b = Browser()
+    for _ in range(3):
+        b.sign_in('TESTFO', 'wrong')
+    check(psql("SELECT failed_attempts FROM users WHERE staff_id='TESTFO'") == '3', 'three wrong tries counted')
+    b.sign_in('TESTFO', 'officer-password-1')
+    check(signed_in(b) and psql("SELECT failed_attempts FROM users WHERE staff_id='TESTFO'") == '0', 'a right password resets the count')
+
+    c = Browser()
+    for _ in range(5):
+        c.sign_in('TESTFO', 'wrong')
+    page = c.sign_in('TESTFO', 'officer-password-1')[2]
+    check(not signed_in(c) and 'ask the administrator' in page, 'after five wrong tries the right password is refused')
+    check('Password reset needed' in admin.get('/admin')[2], 'administrator sees that a reset is needed')
+
+    officer_id = psql("SELECT id FROM users WHERE staff_id='TESTFO'")
+    update = admin.form('/admin', f'value="{officer_id}"')
+    temporary = temp_password(admin.post('/admin', update + [('id', officer_id), ('task', 'reset')])[2])
+    check(redirects_to(officer.get('/field-officer'), '/sign-in'), 'a reset ends existing sign-ins')
+    officer = Browser()
+    officer.sign_in('TESTFO', temporary)
+    officer.change_password(temporary, 'officer-password-2')
+    check(officer.get('/field-officer')[0] == 200, 'sign-in works again after the reset')
+
+    old = dict(officer.cookies)
+    del officer.cookies['access']
+    check(officer.get('/field-officer')[0] == 200 and officer.cookies['refresh'] != old['refresh'], 'expired access token is renewed and the refresh token rotates')
+    header, body, _ = old['access'].split('.')
+    for forged in [f'{header}.{body}.{"A" * 43}',
+                   base64.urlsafe_b64encode(b'{"alg":"none"}').decode().rstrip('=') + f'.{body}.']:
+        f = Browser()
+        f.cookies['access'] = forged
+        check(redirects_to(f.get('/field-officer'), '/sign-in'), 'forged token refused')
+    time.sleep(11)
+    thief = Browser()
+    thief.cookies['refresh'] = old['refresh']
+    check(redirects_to(thief.get('/field-officer'), '/sign-in'), 'a used refresh token is refused')
+    check(redirects_to(officer.get('/field-officer'), '/sign-in'), 'and its whole sign-in is ended')
+
+    officer = Browser()
+    officer.sign_in('TESTFO', 'officer-password-2')
+    kept = dict(officer.cookies)
+    officer.post('/field-officer', officer.form('/field-officer', 'Sign out'))
+    check(not signed_in(officer), 'sign-out clears the cookies')
+    officer.cookies = kept
+    check(redirects_to(officer.get('/field-officer'), '/sign-in'), 'copied cookies are dead after sign-out')
+
+    officer = Browser()
+    officer.sign_in('TESTFO', 'officer-password-2')
+    psql(f"UPDATE sessions SET expires_at = now() - interval '1 second' WHERE user_id = {officer_id}")
+    del officer.cookies['access']
+    check(redirects_to(officer.get('/field-officer'), '/sign-in'), 'no renewal after the sign-in has ended')
+    officer = Browser()
+    officer.sign_in('TESTFO', 'officer-password-2')
+    check(psql(f"SELECT round(extract(epoch FROM max(expires_at - created_at))/3600) FROM sessions WHERE user_id = {officer_id} AND expires_at > now()") == '4', 'a sign-in lasts 4 hours')
+
+    admin.post('/admin', update + [('id', officer_id), ('task', 'deactivate')])
+    check(redirects_to(officer.get('/field-officer'), '/sign-in'), 'deactivation takes effect at once')
+    d = Browser()
+    d.sign_in('TESTFO', 'officer-password-2')
+    check(not signed_in(d), 'deactivated account cannot sign in')
+
+    guesser = Browser()
+    for _ in range(30):
+        guesser.sign_in('TESTNOBODY', 'wrong')
+    check('Too many wrong tries' in guesser.sign_in('TESTADM', 'test-admin-password')[2], 'one address is limited after 30 failures')
+
+    print(f'ALL {passed} CHECKS PASSED')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    finally:
+        cleanup()

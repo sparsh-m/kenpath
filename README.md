@@ -1,10 +1,12 @@
 # WardPravah
 
-A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules) and a first screen in Marathi and English that lists the complaint types. There is no sign-in or complaint filing yet.
+A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules), staff sign-in with roles, an administrator panel, and a screen listing the complaint types, all in Marathi and English. There is no complaint filing or citizen sign-in yet.
 
 ## Run
 
 Needs Docker with Compose.
+
+The defaults work for a local run. To change the database password, token key or cookie setting, copy `.env.example` to `.env` and edit it.
 
 ```sh
 docker compose up -d --build --wait web
@@ -14,6 +16,22 @@ Then open http://127.0.0.1:3000. This also starts the database and applies the m
 
 PostgreSQL is then on `127.0.0.1:5433`, database `wardpravah`, user `postgres`, password `localdev` (set `POSTGRES_PASSWORD` before the first run to change it).
 
+## Staff sign-in
+
+Open http://127.0.0.1:3000/sign-in and use a demo account (below). To create another administrator, or reset one:
+
+```sh
+docker compose exec web node scripts/admin.mjs ADM002 "Name"
+```
+
+The administrator adds other staff, who get a temporary password to change at first sign-in. A sign-in lasts 4 hours. The fifth wrong password in a row blocks the account until the administrator resets it.
+
+Before putting this online:
+
+- Serve it over HTTPS and set `COOKIE_SECURE=true`. It is off by default so that sign-in works on a local `http` address.
+- Put it behind a reverse proxy that sets `X-Forwarded-For`. Without one, the limit on wrong tries per network address can be got around by sending that header.
+- Change or remove the demo accounts.
+
 ## Languages
 
 The database holds English only. Marathi screen text is in `web/messages/mr.json`, and Marathi names and checklist items are in `web/messages/mr-data.json`.
@@ -21,6 +39,10 @@ The database holds English only. Marathi screen text is in `web/messages/mr.json
 ## Test
 
 ```sh
+# sign-in and roles, against the running app (needs Python 3)
+python3 tests/sign_in.py
+
+# database
 docker compose exec -T db psql -U postgres -d wardpravah -f - < db/tests/data_model.sql
 ```
 

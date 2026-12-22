@@ -24,6 +24,8 @@ services:
     build: ./web
     environment:
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-localdev}@db:5432/wardpravah
+      JWT_SECRET: ${JWT_SECRET:-}  # if empty, a random one is made at each start
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}  # set to true when served over HTTPS
     ports: ["127.0.0.1:3000:3000"]
     depends_on:
       migrate: { condition: service_completed_successfully }
