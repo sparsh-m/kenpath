@@ -1,12 +1,12 @@
 # WardPravah
 
-A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules), staff sign-in with roles, an administrator panel, and a screen listing the complaint types, all in Marathi and English. There is no complaint filing or citizen sign-in yet.
+A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules), staff sign-in with roles, an administrator panel with an audit log, and a screen listing the complaint types, all in Marathi and English. There is no complaint filing or citizen sign-in yet.
 
 ## Run
 
 Needs Docker with Compose.
 
-The defaults work for a local run. To change the database password, token key or cookie setting, copy `.env.example` to `.env` and edit it.
+The defaults work for a local run. To change the database passwords, token key or cookie setting, copy `.env.example` to `.env` and edit it.
 
 ```sh
 docker compose up -d --build --wait web
@@ -32,6 +32,14 @@ Before putting this online:
 - Put it behind a reverse proxy that sets `X-Forwarded-For`. Without one, the limit on wrong tries per network address can be got around by sending that header.
 - Change or remove the demo accounts.
 
+## Audit log
+
+Sign-ins, wrong passwords and account changes are recorded. The administrator reads them at `/admin/audit`.
+
+- The app connects to the database as `wardpravah_app`, which can add entries but not read, edit or delete them. The screen connects as `auditor`, which can only read the log. The database also refuses edits from its owner.
+- Each entry's checksum covers the one before it, and the screen reports the first entry that does not match.
+- Someone with full database access can still delete the newest entries or rewrite the whole chain. Keep a copy of the latest checksum outside the system to detect that.
+
 ## Languages
 
 The database holds English only. Marathi screen text is in `web/messages/mr.json`, and Marathi names and checklist items are in `web/messages/mr-data.json`.
@@ -39,11 +47,8 @@ The database holds English only. Marathi screen text is in `web/messages/mr.json
 ## Test
 
 ```sh
-# sign-in and roles, against the running app (needs Python 3)
-python3 tests/sign_in.py
-
-# database
-docker compose exec -T db psql -U postgres -d wardpravah -f - < db/tests/data_model.sql
+# everything, on a fresh copy that is removed afterwards (needs Python 3)
+tests/run.sh
 ```
 
 ## What is in the database

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { db, transaction } from '@/lib/db';
+import { record } from '@/lib/audit';
+import { transaction } from '@/lib/db';
 import { SESSION_SECONDS, signAccessToken } from './tokens';
 
 // Two requests sent together may carry the same refresh token. Within this window
@@ -10,7 +11,7 @@ export type Tokens = { access: string; refresh: string | null; expires: Date };
 
 const hash = (token: string) => createHash('sha256').update(token).digest();
 
-export async function createSession(userId: string): Promise<Tokens> {
+export async function createSession(userId: string, address: string): Promise<Tokens> {
   const refresh = randomBytes(32).toString('base64url');
   const session = await transaction(async (sql) => {
     await sql`DELETE FROM sessions WHERE expires_at < now()`;
@@ -19,6 +20,8 @@ export async function createSession(userId: string): Promise<Tokens> {
       VALUES (${userId}, now() + make_interval(secs => ${SESSION_SECONDS}))
       RETURNING id, expires_at`;
     await sql`INSERT INTO refresh_tokens (token_hash, session_id) VALUES (${hash(refresh)}, ${row.id})`;
+    const [{ staff_id }] = await sql<{ staff_id: string }[]>`SELECT staff_id FROM users WHERE id = ${userId}`;
+    await record(sql, { actor: { id: userId, staffId: staff_id }, action: 'signed_in', address });
     return row;
   });
   return { access: await signAccessToken(userId, session.id, session.expires_at), refresh, expires: session.expires_at };
@@ -28,9 +31,9 @@ export async function createSession(userId: string): Promise<Tokens> {
 export function renewSession(token: string): Promise<Tokens | null> {
   return transaction(async (sql) => {
     const [row] = await sql<
-      { session_id: string; user_id: string; expires_at: Date; spent: boolean; in_grace: boolean }[]
+      { session_id: string; user_id: string; staff_id: string; expires_at: Date; spent: boolean; in_grace: boolean }[]
     >`
-      SELECT s.id AS session_id, s.user_id, s.expires_at,
+      SELECT s.id AS session_id, s.user_id, u.staff_id, s.expires_at,
              r.used_at IS NOT NULL AS spent,
              coalesce(r.used_at > now() - make_interval(secs => ${REUSE_GRACE_SECONDS}), false) AS in_grace
         FROM refresh_tokens r
@@ -42,6 +45,7 @@ export function renewSession(token: string): Promise<Tokens | null> {
 
     if (row.spent && !row.in_grace) {
       await sql`UPDATE sessions SET revoked_at = now() WHERE id = ${row.session_id}`;
+      await record(sql, { actor: { id: row.user_id, staffId: row.staff_id }, action: 'token_reused' });
       return null;
     }
 
@@ -56,11 +60,16 @@ export function renewSession(token: string): Promise<Tokens | null> {
   });
 }
 
-export async function endSession(refreshToken: string | undefined, sessionId: string | undefined) {
-  const sql = db();
-  if (sessionId) await sql`UPDATE sessions SET revoked_at = now() WHERE id = ${sessionId} AND revoked_at IS NULL`;
-  if (refreshToken) {
-    await sql`UPDATE sessions SET revoked_at = now() WHERE revoked_at IS NULL AND id =
-      (SELECT session_id FROM refresh_tokens WHERE token_hash = ${hash(refreshToken)})`;
-  }
+export function endSession(refreshToken: string | undefined, sessionId: string | undefined, address: string) {
+  return transaction(async (sql) => {
+    const token = refreshToken ? hash(refreshToken) : null;
+    const ended = await sql<{ id: string; staff_id: string }[]>`
+      UPDATE sessions s SET revoked_at = now() FROM users u
+       WHERE u.id = s.user_id AND s.revoked_at IS NULL
+         AND (s.id = ${sessionId ?? null} OR s.id = (SELECT session_id FROM refresh_tokens WHERE token_hash = ${token}))
+      RETURNING u.id, u.staff_id`;
+    for (const user of ended) {
+      await record(sql, { actor: { id: user.id, staffId: user.staff_id }, action: 'signed_out', address });
+    }
+  });
 }

@@ -47,5 +47,22 @@
   "deactivate": "Deactivate",
   "activate": "Activate",
   "deactivated": "Deactivated",
-  "resetNeeded": "Password reset needed"
+  "resetNeeded": "Password reset needed",
+  "auditLog": "Audit log",
+  "back": "Back",
+  "chainIntact": "All checksums match: no earlier entry has been changed or removed.",
+  "chainBroken": "The checksums do not match from entry {n}. The log has been tampered with.",
+  "latestChecksum": "Latest checksum (entry {n}). Keep a copy outside the system to compare later:",
+  "olderEntries": "Older entries",
+  "signed_in": "Signed in",
+  "signed_out": "Signed out",
+  "wrong_password": "Wrong password",
+  "sign_in_refused": "Sign-in refused (blocked or deactivated)",
+  "account_blocked": "Account blocked after wrong tries",
+  "token_reused": "Used token presented again; sign-in ended",
+  "password_changed": "Password changed",
+  "password_reset": "Password reset",
+  "account_created": "Account created",
+  "account_activated": "Account activated",
+  "account_deactivated": "Account deactivated"
 }

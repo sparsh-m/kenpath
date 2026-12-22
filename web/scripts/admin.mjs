@@ -21,10 +21,12 @@ try {
                  must_change_password = true, reset_required = false, failed_attempts = 0
                WHERE id = ${existing.id}`;
       await tx`UPDATE sessions SET revoked_at = now() WHERE user_id = ${existing.id} AND revoked_at IS NULL`;
+      await tx`INSERT INTO audit_log (actor, action, target) VALUES ('server', 'password_reset', ${staffId})`;
     } else {
       if (!name?.trim()) throw new Error('A new administrator needs a name');
       await tx`INSERT INTO users (role, name, staff_id, password_hash, designation, must_change_password)
                VALUES ('administrator', ${name.trim()}, ${staffId}, crypt(${password}, gen_salt('bf', 12)), 'administrator', true)`;
+      await tx`INSERT INTO audit_log (actor, action, target) VALUES ('server', 'account_created', ${staffId})`;
     }
   });
   console.log(`Temporary password for ${staffId}: ${password}\nIt must be changed at first sign-in.`);

@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { record } from '@/lib/audit';
 import { transaction } from '@/lib/db';
 
 export const MAX_FAILED_ATTEMPTS = 5;
@@ -33,11 +34,17 @@ export function checkPassword(staffId: string, password: string, address: string
       return { ok: true, userId: user.id, mustChange: user.must_change_password };
     }
     await sql`INSERT INTO sign_in_failures (address) VALUES (${address})`;
+    let blocked = false;
     if (user?.usable) {
-      await sql`UPDATE users SET failed_attempts = failed_attempts + 1,
-                  reset_required = failed_attempts + 1 >= ${MAX_FAILED_ATTEMPTS}
-                WHERE id = ${user.id}`;
+      [{ blocked }] = await sql<{ blocked: boolean }[]>`
+        UPDATE users SET failed_attempts = failed_attempts + 1,
+               reset_required = failed_attempts + 1 >= ${MAX_FAILED_ATTEMPTS}
+         WHERE id = ${user.id} RETURNING reset_required AS blocked`;
     }
+    // What was typed as an unknown ID is not kept: it may be a password typed in the wrong box.
+    const actor = user ? { id: user.id, staffId } : null;
+    await record(sql, { actor, action: user && !user.usable ? 'sign_in_refused' : 'wrong_password', address });
+    if (blocked) await record(sql, { actor, action: 'account_blocked', target: staffId, address });
     return { ok: false, reason: 'wrong' };
   });
 }

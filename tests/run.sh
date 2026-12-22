@@ -1,0 +1,13 @@
+#!/bin/sh
+# Builds a fresh copy of the app, runs every test against it and removes it. Needs Docker and Python 3.
+set -eu
+cd "$(dirname "$0")/.."
+export COMPOSE_PROJECT_NAME=wardpravah-test
+export COMPOSE_FILE=docker-compose.yml:tests/compose.test.yml
+export WARDPRAVAH_TEST_URL=http://127.0.0.1:3100
+
+trap 'docker compose down -v --rmi local >/dev/null 2>&1' EXIT
+docker compose down -v >/dev/null 2>&1
+docker compose up -d --build --wait web
+docker compose exec -T db psql -U postgres -d wardpravah -f - < db/tests/data_model.sql
+python3 tests/sign_in.py

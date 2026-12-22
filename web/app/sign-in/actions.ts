@@ -11,8 +11,9 @@ export type SignInState = { error?: 'wrong' | 'address'; staffId?: string };
 export async function signIn(_: SignInState, form: FormData): Promise<SignInState> {
   const staffId = String(form.get('staffId') ?? '').trim().toUpperCase().slice(0, 32);
   const password = String(form.get('password') ?? '').slice(0, 200);
-  const check = await checkPassword(staffId, password, await clientAddress());
+  const address = await clientAddress();
+  const check = await checkPassword(staffId, password, address);
   if (!check.ok) return { error: check.reason, staffId };
-  await setSessionCookies(await createSession(check.userId));
+  await setSessionCookies(await createSession(check.userId, address));
   redirect(check.mustChange ? '/change-password' : '/sign-in'); // /sign-in sends each role home
 }

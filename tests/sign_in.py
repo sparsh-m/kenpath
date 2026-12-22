@@ -1,14 +1,60 @@
 #!/usr/bin/env python3
-"""Sign-in and role tests against the running app. Needs `docker compose up -d --build --wait web`.
-Creates accounts whose IDs start with TEST and removes them afterwards."""
-import base64, html, re, subprocess, time, urllib.error, urllib.request, uuid
+"""Sign-in, role and audit log tests. Run with tests/run.sh, which gives them a throwaway copy of
+the app: what they write to the audit log cannot be removed."""
+import base64, html, os, re, subprocess, sys, time, urllib.error, urllib.request, uuid
+from concurrent.futures import ThreadPoolExecutor
 
-BASE = 'http://127.0.0.1:3000'
+BASE = os.environ.get('WARDPRAVAH_TEST_URL') or sys.exit('Run tests/run.sh instead.')
 
 
 def psql(sql):
     return subprocess.check_output(['docker', 'compose', 'exec', '-T', 'db', 'psql', '-U', 'postgres', '-d', 'wardpravah',
                                     '-v', 'ON_ERROR_STOP=1', '-tAc', sql]).decode().strip()
+
+
+def refused(user, sql):
+    """True if the database refuses `sql` for this database user."""
+    result = subprocess.run(['docker', 'compose', 'exec', '-T', 'db', 'psql', '-U', user, '-d', 'wardpravah',
+                             '-v', 'ON_ERROR_STOP=1', '-c', sql], capture_output=True, text=True)
+    return result.returncode != 0 and any(
+        why in result.stderr for why in ['permission denied', 'cannot be changed', 'must be owner'])
+
+
+def audit_checks(admin):
+    actions = set(psql('SELECT DISTINCT action FROM audit_log').split())
+    expected = set(psql('SELECT unnest(enum_range(NULL::audit_action))').split())
+    check(actions == expected, f'every kind of action was logged (missing: {expected - actions})')
+    check(psql("SELECT new_value->>'role' FROM audit_log WHERE action='account_created' AND target='TESTFO'") == 'field_officer',
+          'account creation records who was created, with what role')
+    check(psql("SELECT count(*) FROM audit_log WHERE actor='server' AND target='TESTADM'") == '1', 'the setup command is logged')
+    everything = psql('SELECT string_agg(audit_log::text, chr(10)) FROM audit_log')
+    check('officer-password' not in everything and 'TESTNOBODY' not in everything, 'no passwords or unknown typed IDs in the log')
+
+    for user in ['wardpravah_app', 'auditor', 'postgres']:
+        check(refused(user, "UPDATE audit_log SET actor = 'x'") and refused(user, 'DELETE FROM audit_log')
+              and refused(user, 'TRUNCATE audit_log'), f'{user} cannot change or delete the log')
+    check(refused('wardpravah_app', 'SELECT * FROM audit_log'), 'the app user cannot read the log')
+    check(refused('auditor', "INSERT INTO audit_log (actor, action) VALUES ('x', 'signed_in')"), 'the auditor cannot add to the log')
+    check(refused('auditor', 'SELECT * FROM users'), 'the auditor cannot read anything else')
+    check(refused('wardpravah_app', 'DROP TABLE audit_log')
+          and refused('wardpravah_app', 'ALTER TABLE audit_log DISABLE TRIGGER USER'),
+          'the app user cannot drop the log or switch its protection off')
+
+    with ThreadPoolExecutor(10) as pool:
+        list(pool.map(lambda _: Browser().sign_in('TESTNOBODY', 'wrong'), range(10)))
+    check(psql('SELECT audit_first_broken() IS NULL') == 't', 'the chain holds when entries arrive together')
+    check('All checksums match' in admin.get('/admin/audit')[2], 'administrator sees the log and that it is intact')
+
+    # Someone with full database access switches the protection off and tampers.
+    target = psql('SELECT id FROM audit_log ORDER BY id OFFSET 3 LIMIT 1')
+    original = psql(f'SELECT actor FROM audit_log WHERE id = {target}')
+    psql(f"ALTER TABLE audit_log DISABLE TRIGGER USER; UPDATE audit_log SET actor = 'x' WHERE id = {target}; ALTER TABLE audit_log ENABLE TRIGGER USER")
+    check(psql('SELECT audit_first_broken()') == target, 'an edited entry is found')
+    check(f'from entry {target}' in admin.get('/admin/audit')[2], 'and the screen reports it')
+    psql(f"ALTER TABLE audit_log DISABLE TRIGGER USER; UPDATE audit_log SET actor = '{original}' WHERE id = {target}; ALTER TABLE audit_log ENABLE TRIGGER USER")
+    check(psql('SELECT audit_first_broken() IS NULL') == 't', 'restored')
+    psql(f'ALTER TABLE audit_log DISABLE TRIGGER USER; DELETE FROM audit_log WHERE id = {target}; ALTER TABLE audit_log ENABLE TRIGGER USER')
+    check(psql('SELECT audit_first_broken()') == str(int(target) + 1), 'a removed entry is found')
 
 
 def cleanup():
@@ -104,7 +150,7 @@ def check(ok, what):
 def main():
     cleanup()
     anonymous = Browser()
-    for path in ['/admin', '/field-officer', '/ward-officer', '/complaint-officer', '/change-password']:
+    for path in ['/admin', '/admin/audit', '/field-officer', '/ward-officer', '/complaint-officer', '/change-password']:
         check(redirects_to(anonymous.get(path), '/sign-in'), f'signed out: {path} sends to sign-in')
 
     out = subprocess.check_output(['docker', 'compose', 'exec', '-T', 'web', 'node', 'scripts/admin.mjs', 'TESTADM', 'Test Admin']).decode()
@@ -131,7 +177,7 @@ def main():
     officer.change_password(temporary, 'officer-password-1')
     status, _, page = officer.get('/field-officer')
     check(status == 200 and 'K/West Ward' in page, 'field officer sees own home and ward')
-    for path in ['/admin', '/ward-officer', '/complaint-officer']:
+    for path in ['/admin', '/admin/audit', '/ward-officer', '/complaint-officer']:
         check(redirects_to(officer.get(path), '/field-officer'), f'field officer: {path} is refused')
     officer.post('/admin', [(k, v) for k, v in new if k != 'staffId'] + [('staffId', 'TESTSNEAK')])
     check(psql("SELECT count(*) FROM users WHERE staff_id='TESTSNEAK'") == '0', 'field officer cannot call the admin action')
@@ -197,10 +243,13 @@ def main():
     d.sign_in('TESTFO', 'officer-password-2')
     check(not signed_in(d), 'deactivated account cannot sign in')
 
+    admin.post('/admin', update + [('id', officer_id), ('task', 'activate')])
     guesser = Browser()
     for _ in range(30):
         guesser.sign_in('TESTNOBODY', 'wrong')
     check('Too many wrong tries' in guesser.sign_in('TESTADM', 'test-admin-password')[2], 'one address is limited after 30 failures')
+
+    audit_checks(admin)
 
     print(f'ALL {passed} CHECKS PASSED')
 

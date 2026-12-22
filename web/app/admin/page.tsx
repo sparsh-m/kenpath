@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { requireRole, type Role } from '@/lib/auth/staff';
 import { db } from '@/lib/db';
 import { getI18n } from '@/lib/i18n';
@@ -40,6 +41,9 @@ export default async function Admin() {
   return (
     <>
       <h1 className="text-2xl font-bold">{t('administrator')}</h1>
+      <Link href="/admin/audit" prefetch={false} className="underline">
+        {t('auditLog')}
+      </Link>
       <details className="mt-3 rounded-lg border border-slate-200 bg-white">
         <summary className="cursor-pointer px-4 py-3 font-semibold">{t('addStaff')}</summary>
         <div className="border-t border-slate-200 px-4 py-3">
