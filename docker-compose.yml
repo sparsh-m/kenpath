@@ -20,5 +20,16 @@ services:
     command: ["--no-dump-schema", "up"]
     depends_on:
       db: { condition: service_healthy }
+  web:
+    build: ./web
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-localdev}@db:5432/wardpravah
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/"]
+      interval: 5s
+      retries: 20
 volumes:
   dbdata:

@@ -9,3 +9,5 @@
 node_modules/
 .next/
 __pycache__/
+next-env.d.ts
+*.tsbuildinfo

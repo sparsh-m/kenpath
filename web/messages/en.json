@@ -1,0 +1,13 @@
+{
+  "appName": "WardPravah",
+  "tagline": "Ward complaint workflow",
+  "demoNotice": "Demonstration only. Not an official BMC system.",
+  "language": "Language",
+  "typesHeading": "Complaint types",
+  "typesIntro": "{types} types in {categories} categories, across {wards} wards.",
+  "checklistHeading": "Inspection checklist",
+  "department": "Department",
+  "or": "or",
+  "deadline": "Deadline",
+  "hours": "{n} hours"
+}

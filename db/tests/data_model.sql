@@ -19,6 +19,8 @@ BEGIN
   ASSERT NOT EXISTS (SELECT 1 FROM departments d WHERE NOT outside_agency AND NOT EXISTS
           (SELECT 1 FROM users u JOIN user_wards w ON w.user_id=u.id WHERE u.department=d.code AND w.ward='K/W')), 'each department has an officer in K/W';
   ASSERT (SELECT password_hash = crypt('Demo@12345', password_hash) FROM users WHERE staff_id='ADM001'), 'password verifies';
+  ASSERT NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND column_name LIKE '%\_mr'), 'database is English only';
+  ASSERT NOT EXISTS (SELECT 1 FROM categories WHERE cardinality(checklist) = 0 OR array_to_string(checklist,'') ~ '[\u0900-\u097F]'), 'checklists in English';
   ASSERT (SELECT count(*) FROM rules) = 41, '41 rules';
   ASSERT NOT EXISTS (SELECT 1 FROM rules x WHERE NOT EXISTS (SELECT 1 FROM rule_complaint_types t WHERE t.rule=x.key)), 'every rule applies to some type';
   ASSERT NOT EXISTS (SELECT 1 FROM rules WHERE checked OR length(text) < 100), 'unchecked and not empty';

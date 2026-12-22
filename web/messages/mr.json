@@ -1,0 +1,13 @@
+{
+  "appName": "वार्डप्रवाह",
+  "tagline": "विभाग तक्रार कार्यप्रवाह",
+  "demoNotice": "केवळ प्रात्यक्षिक. ही महानगरपालिकेची अधिकृत प्रणाली नाही.",
+  "language": "भाषा",
+  "typesHeading": "तक्रारींचे प्रकार",
+  "typesIntro": "{wards} विभागांसाठी {categories} श्रेणींमधील {types} प्रकार.",
+  "checklistHeading": "पाहणी तपासणी सूची",
+  "department": "खाते",
+  "or": "किंवा",
+  "deadline": "मुदत",
+  "hours": "{n} तास"
+}
