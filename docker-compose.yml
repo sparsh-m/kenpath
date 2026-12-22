@@ -1,0 +1,24 @@
+name: wardpravah
+services:
+  db:
+    build: ./db
+    environment:
+      POSTGRES_DB: wardpravah
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-localdev}  # local development only
+    ports: ["127.0.0.1:5433:5432"]
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "wardpravah"]
+      interval: 3s
+      retries: 30
+  migrate:
+    image: ghcr.io/amacneil/dbmate:2
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-localdev}@db:5432/wardpravah?sslmode=disable
+    volumes: ["./db/migrations:/db/migrations:ro"]
+    command: ["--no-dump-schema", "up"]
+    depends_on:
+      db: { condition: service_healthy }
+volumes:
+  dbdata:

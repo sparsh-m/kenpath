@@ -1,0 +1,11 @@
+# system and local settings
+.DS_Store
+.env
+.env.*
+!.env.example
+*.log
+
+# app build output
+node_modules/
+.next/
+__pycache__/
