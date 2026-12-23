@@ -8,6 +8,7 @@ export type AuditAction =
   | 'inspection_submitted' | 'case_returned'
   | 'case_approved' | 'ward_returned' | 'case_rejected' | 'flag_closed' | 'flag_returned'
   | 'case_closed'
+  | 'completion_flagged' | 'completion_accepted' | 'completion_returned'
   | 'case_overdue'
   | 'emergency_referred'
   | 'priority_overridden'

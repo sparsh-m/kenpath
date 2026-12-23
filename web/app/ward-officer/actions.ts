@@ -7,11 +7,13 @@ import { getI18n } from '@/lib/i18n';
 import { overrideCasePriority, type PriorityFormState } from '@/lib/priority';
 import { handleRuleFormAction, type RuleFormState } from '@/lib/rules';
 import {
+  acceptWardCompletion,
   approveWardCase,
   closeFlaggedCase,
   rejectWardCase,
   returnFlaggedCaseToRouting,
   returnWardCaseToField,
+  returnWardCompletionToField,
   summarizeWardCase,
   type WardActionError,
   type WardSummaryAiStatus,
@@ -162,4 +164,31 @@ export async function refreshAiSummary(_: WardSummaryFormState, form: FormData):
     aiOrderDraft: res.aiOrderDraft,
     aiModel: res.aiModel,
   };
+}
+
+export async function acceptCompletion(_: WardFormState, form: FormData): Promise<WardFormState> {
+  const staff = await requireRole('ward_officer');
+  const caseId = text(form, 'id');
+  const res = await acceptWardCompletion(staff, caseId, text(form, 'reason'), await clientAddress());
+  if (!res.ok) return { error: res.error };
+
+  revalidatePath('/ward-officer');
+  revalidatePath(`/ward-officer/${caseId}`);
+  revalidatePath('/field-officer');
+  revalidatePath(`/field-officer/${caseId}`);
+  revalidatePath('/complaint-officer');
+  redirect(`/ward-officer?tab=completions&accepted=${res.trackingNumber}`);
+}
+
+export async function returnCompletion(_: WardFormState, form: FormData): Promise<WardFormState> {
+  const staff = await requireRole('ward_officer');
+  const caseId = text(form, 'id');
+  const res = await returnWardCompletionToField(staff, caseId, text(form, 'reason'), await clientAddress());
+  if (!res.ok) return { error: res.error };
+
+  revalidatePath('/ward-officer');
+  revalidatePath(`/ward-officer/${caseId}`);
+  revalidatePath('/field-officer');
+  revalidatePath(`/field-officer/${caseId}`);
+  redirect(`/ward-officer?tab=completions&compReturned=${res.trackingNumber}`);
 }

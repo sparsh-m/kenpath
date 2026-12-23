@@ -5,12 +5,18 @@ import { db, transaction } from '@/lib/db';
 import { getI18n } from '@/lib/i18n';
 import { generateInspectionDraft, hasOpenRouterKey } from '@/lib/openrouter';
 import { MAX_PHOTOS, type Photo, readPhotoDataUrl, removePhotoFiles, writePhotos } from '@/lib/photos';
+import {
+  type CaptureMetaInput,
+  inspectPhotoBuffer,
+  persistCheckedPhotos,
+  type PhotoCheckSummary,
+} from '@/lib/photo-checks';
 import { getComplaintRules } from '@/lib/rules';
 
 export const FIELD_TABS = {
   pending: ['assigned'],
   approved: ['approved'],
-  submitted: ['inspected'],
+  submitted: ['inspected', 'completion_review'],
   closed: ['closed'],
 } as const;
 export type FieldTab = keyof typeof FIELD_TABS;
@@ -43,6 +49,7 @@ export type FieldCaseSummary = {
   time_left_seconds: number | null;
   has_draft: boolean;
   ward_return_reason: string | null;
+  completion_return_reason: string | null;
   submitted_at: Date | null;
   photos: string[];
 };
@@ -73,12 +80,14 @@ export type CompletionRecord = {
   id: string;
   note: string | null;
   submitted_at: Date;
+  ai_status: string;
   ai_improvement: string | null;
   ai_improvement_note: string | null;
   ai_model: string | null;
   ward_decision: string | null;
   ward_reason: string | null;
   ward_decided_at: Date | null;
+  photos: PhotoCheckSummary[];
 };
 
 export type FieldCaseDetail = FieldCaseSummary & {
@@ -91,10 +100,12 @@ export type FieldCaseDetail = FieldCaseSummary & {
   checklist: string[];
   inspection: InspectionRecord | null;
   inspection_photos: string[];
+  inspection_photo_checks: PhotoCheckSummary[];
   prior_inspection: InspectionRecord | null;
   prior_photos: string[];
   approved_review: ApprovedReviewSummary | null;
   completion: CompletionRecord | null;
+  completions: CompletionRecord[];
   completion_photos: string[];
   rule_match_status: string;
 };
@@ -114,11 +125,12 @@ export async function listFieldCases(officerId: string, wards: string[], tab: Fi
            case_time_left_seconds(c.status, c.deadline_at) AS time_left_seconds,
            (draft.id IS NOT NULL) AS has_draft,
            c.ward_return_reason,
-           sub.submitted_at,
+           c.completion_return_reason,
+           coalesce(comp.submitted_at, sub.submitted_at) AS submitted_at,
            ARRAY(
              SELECT id::text FROM complaint_photos
               WHERE complaint_id = c.id
-                AND (kind = 'complaint' OR (c.status = 'closed' AND kind = 'completion'))
+                AND (kind = 'complaint' OR (c.status IN ('closed', 'completion_review') AND kind = 'completion'))
               ORDER BY CASE kind WHEN 'completion' THEN 0 ELSE 1 END, created_at, id
            ) AS photos
       FROM complaints c
@@ -137,6 +149,11 @@ export async function listFieldCases(officerId: string, wards: string[], tab: Fi
          ORDER BY submitted_at DESC LIMIT 1
       ) sub ON true
       LEFT JOIN LATERAL (
+        SELECT submitted_at FROM completions
+         WHERE complaint_id = c.id
+         ORDER BY submitted_at DESC, id DESC LIMIT 1
+      ) comp ON c.status = 'completion_review'
+      LEFT JOIN LATERAL (
         SELECT decided_at FROM ward_reviews
          WHERE complaint_id = c.id AND decision = 'approved' AND decided_at IS NOT NULL
          ORDER BY decided_at DESC, id DESC LIMIT 1
@@ -144,7 +161,7 @@ export async function listFieldCases(officerId: string, wards: string[], tab: Fi
      WHERE c.officer_id = ${officerId} AND c.ward::text = ANY(${wards}) AND c.status::text = ANY(${[...FIELD_TABS[tab]]})
      ORDER BY (c.status NOT IN ('closed', 'rejected') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) DESC,
               CASE WHEN c.status = 'closed' THEN c.closed_at END DESC NULLS LAST,
-              CASE WHEN c.status = 'inspected' THEN sub.submitted_at END DESC NULLS LAST,
+              CASE WHEN c.status IN ('inspected', 'completion_review') THEN coalesce(comp.submitted_at, sub.submitted_at) END DESC NULLS LAST,
               CASE c.priority_override WHEN 'high' THEN 2 WHEN 'low' THEN 0 ELSE 1 END DESC,
               (c.urgency IS NOT NULL OR c.priority_override IS NOT NULL) DESC,
               prio.priority_score DESC,
@@ -160,7 +177,7 @@ export async function countFieldCases(officerId: string, wards: string[]) {
     SELECT status::text AS status, count(*)::int AS n
       FROM complaints
      WHERE officer_id = ${officerId} AND ward::text = ANY(${wards})
-       AND status IN ('assigned', 'approved', 'inspected', 'closed')
+       AND status IN ('assigned', 'approved', 'inspected', 'completion_review', 'closed')
      GROUP BY 1`;
   const of = new Map(rows.map((r) => [r.status, r.n]));
   return Object.fromEntries(
@@ -176,6 +193,7 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
       FieldCaseDetail,
       | 'inspection'
       | 'inspection_photos'
+      | 'inspection_photo_checks'
       | 'prior_inspection'
       | 'prior_photos'
       | 'has_draft'
@@ -183,6 +201,7 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
       | 'approved_at'
       | 'approved_review'
       | 'completion'
+      | 'completions'
       | 'completion_photos'
     >[]
   >`
@@ -197,6 +216,7 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
            (c.status NOT IN ('closed', 'rejected') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
            case_time_left_seconds(c.status, c.deadline_at) AS time_left_seconds,
            c.ward_return_reason,
+           c.completion_return_reason,
            coalesce(c.caller_phone, u.whatsapp_number) AS phone, c.caller_name,
            coalesce(c.checklist, '{}') AS checklist,
            c.rule_match_status::text AS rule_match_status,
@@ -212,7 +232,7 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
       LEFT JOIN complaint_types t ON t.code = c.type
       LEFT JOIN users u ON u.id = c.citizen_id
      WHERE c.id = ${caseId} AND c.officer_id = ${officerId} AND c.ward::text = ANY(${wards})
-       AND c.status IN ('assigned', 'inspected', 'approved', 'closed')`;
+       AND c.status IN ('assigned', 'inspected', 'approved', 'completion_review', 'closed')`;
   if (!c) return null;
 
   const [inspection] = await sql<InspectionRecord[]>`
@@ -235,22 +255,34 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
            LIMIT 1`
       : [];
 
-  const inspectionPhotos =
+  const inspectionPhotoChecks: PhotoCheckSummary[] =
     c.status !== 'assigned'
-      ? (
-          await sql<{ id: string }[]>`
-            SELECT p.id::text AS id FROM complaint_photos p JOIN inspections i ON i.id = p.inspection_id
+      ? [
+          ...(await sql<PhotoCheckSummary[]>`
+            SELECT p.id::text AS id, p.capture_source, p.captured_at, p.capture_distance_m, p.capture_accuracy_m,
+                   p.exif_meta, p.c2pa_present, p.ai_authenticity_flags, p.reused_from_photo_id::text AS reused_from_photo_id,
+                   rc.tracking_number AS reused_from_tracking
+              FROM complaint_photos p
+              JOIN inspections i ON i.id = p.inspection_id
+              LEFT JOIN complaint_photos rp ON rp.id = p.reused_from_photo_id
+              LEFT JOIN complaints rc ON rc.id = rp.complaint_id
              WHERE p.complaint_id = ${caseId} AND p.kind = 'inspection' AND i.submitted_at IS NOT NULL
-             ORDER BY p.created_at, p.id`
-        ).map((p) => p.id)
+             ORDER BY p.created_at, p.id`),
+        ]
       : inspection
-        ? (
-            await sql<{ id: string }[]>`
-              SELECT id::text AS id FROM complaint_photos
-               WHERE inspection_id = ${inspection.id} AND kind = 'inspection'
-               ORDER BY created_at, id`
-          ).map((p) => p.id)
+        ? [
+            ...(await sql<PhotoCheckSummary[]>`
+              SELECT p.id::text AS id, p.capture_source, p.captured_at, p.capture_distance_m, p.capture_accuracy_m,
+                     p.exif_meta, p.c2pa_present, p.ai_authenticity_flags, p.reused_from_photo_id::text AS reused_from_photo_id,
+                     rc.tracking_number AS reused_from_tracking
+                FROM complaint_photos p
+                LEFT JOIN complaint_photos rp ON rp.id = p.reused_from_photo_id
+                LEFT JOIN complaints rc ON rc.id = rp.complaint_id
+               WHERE p.inspection_id = ${inspection.id} AND p.kind = 'inspection'
+               ORDER BY p.created_at, p.id`),
+          ]
         : [];
+  const inspectionPhotos = inspectionPhotoChecks.map((p) => p.id);
 
   const priorPhotos = priorInspection
     ? (
@@ -262,7 +294,7 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
     : [];
 
   const [approvedReview] =
-    c.status === 'approved' || c.status === 'closed'
+    c.status === 'approved' || c.status === 'completion_review' || c.status === 'closed'
       ? await sql<ApprovedReviewSummary[]>`
           SELECT wr.order_text, wr.reason, wr.decided_at,
                  CASE WHEN wo.id IS NOT NULL THEN wo.staff_id || ' · ' || wo.name ELSE NULL END AS ward_officer
@@ -273,26 +305,45 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
            LIMIT 1`
       : [];
 
-  const [completion] =
-    c.status === 'closed'
-      ? await sql<CompletionRecord[]>`
-          SELECT id, note, submitted_at, ai_improvement, ai_improvement_note, ai_model,
+  const rawCompletions =
+    c.status === 'approved' || c.status === 'completion_review' || c.status === 'closed'
+      ? await sql<Omit<CompletionRecord, 'photos'>[]>`
+          SELECT id, note, submitted_at, ai_status::text AS ai_status,
+                 ai_improvement, ai_improvement_note, ai_model,
                  ward_decision::text AS ward_decision, ward_reason, ward_decided_at
             FROM completions
            WHERE complaint_id = ${caseId}
-           ORDER BY submitted_at DESC, id DESC
-           LIMIT 1`
+           ORDER BY submitted_at DESC, id DESC`
       : [];
 
-  const completionPhotos =
-    c.status === 'closed'
-      ? (
-          await sql<{ id: string }[]>`
-            SELECT id::text AS id FROM complaint_photos
-             WHERE complaint_id = ${caseId} AND kind = 'completion'
-             ORDER BY created_at, id`
-        ).map((p) => p.id)
+  const rawCompletionPhotos =
+    rawCompletions.length > 0
+      ? await sql<(PhotoCheckSummary & { completion_id: string | null })[]>`
+          SELECT p.id::text AS id, p.completion_id::text AS completion_id,
+                 p.capture_source, p.captured_at, p.capture_distance_m, p.capture_accuracy_m,
+                 p.exif_meta, p.c2pa_present, p.ai_authenticity_flags, p.reused_from_photo_id::text AS reused_from_photo_id,
+                 rc.tracking_number AS reused_from_tracking
+            FROM complaint_photos p
+            LEFT JOIN complaint_photos rp ON rp.id = p.reused_from_photo_id
+            LEFT JOIN complaints rc ON rc.id = rp.complaint_id
+           WHERE p.complaint_id = ${caseId} AND p.kind = 'completion'
+           ORDER BY p.created_at, p.id`
       : [];
+
+  const photosByCompletion = new Map<string, PhotoCheckSummary[]>();
+  for (const row of rawCompletionPhotos) {
+    if (!row.completion_id) continue;
+    const { completion_id, ...summary } = row;
+    const list = photosByCompletion.get(completion_id) ?? [];
+    list.push(summary);
+    photosByCompletion.set(completion_id, list);
+  }
+  const completions: CompletionRecord[] = rawCompletions.map((comp) => ({
+    ...comp,
+    photos: photosByCompletion.get(comp.id) ?? [],
+  }));
+  const latestCompletion = completions[0] ?? null;
+  const completionPhotos = latestCompletion ? latestCompletion.photos.map((p) => p.id) : [];
 
   return {
     ...c,
@@ -301,10 +352,12 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
     approved_at: approvedReview?.decided_at ?? null,
     inspection: inspection ?? null,
     inspection_photos: inspectionPhotos,
+    inspection_photo_checks: inspectionPhotoChecks,
     prior_inspection: priorInspection ?? null,
     prior_photos: priorPhotos,
     approved_review: approvedReview ?? null,
-    completion: completion ?? null,
+    completion: latestCompletion,
+    completions,
     completion_photos: completionPhotos,
   };
 }
@@ -317,6 +370,8 @@ type LockedCase = {
   department: string | null;
   severity: string | null;
   checklist: string[] | null;
+  lng: number;
+  lat: number;
 };
 
 function onAssignedCase<T>(
@@ -328,7 +383,8 @@ function onAssignedCase<T>(
   if (!/^\d+$/.test(caseId)) return Promise.resolve(fallback);
   return transaction(async (sql) => {
     const [c] = await sql<LockedCase[]>`
-      SELECT id, tracking_number, status, department::text AS department, severity::text AS severity, checklist
+      SELECT id, tracking_number, status, department::text AS department, severity::text AS severity, checklist,
+             ST_X(location) AS lng, ST_Y(location) AS lat
         FROM complaints
        WHERE id = ${caseId} AND officer_id = ${actor.id} AND ward::text = ANY(${actor.wards.map((w) => w.code)})
        FOR UPDATE`;
@@ -355,6 +411,7 @@ export async function saveOrSubmitInspection(params: {
   caseId: string;
   input: InspectionInput;
   photos: Photo[];
+  captureMeta?: CaptureMetaInput[];
   submit: boolean;
   address: string;
 }): Promise<InspectionResult> {
@@ -422,10 +479,30 @@ export async function saveOrSubmitInspection(params: {
           inspectionId = inserted.id;
         }
 
-        for (const p of photos) {
-          await sql`
-            INSERT INTO complaint_photos (id, complaint_id, content_type, bytes, sha256, kind, inspection_id, uploaded_by)
-            VALUES (${p.id}, ${caseId}, ${p.type}, ${p.data.length}, ${p.sha256}, 'inspection', ${inspectionId}, ${actor.id})`;
+        if (photos.length > 0) {
+          const captureMeta = params.captureMeta ?? [];
+          const checks = photos.map((p, idx) =>
+            inspectPhotoBuffer({
+              data: p.data,
+              contentType: p.type,
+              capture: captureMeta[idx] ?? {
+                source: 'file_fallback',
+                capturedAt: null,
+                lng: null,
+                lat: null,
+                accuracyM: null,
+              },
+              complaintLocation: { lng: c.lng, lat: c.lat },
+            }),
+          );
+          await persistCheckedPhotos(sql, {
+            complaintId: caseId,
+            kind: 'inspection',
+            inspectionId,
+            uploadedBy: actor.id,
+            photos,
+            checks,
+          });
         }
 
         if (submit) {

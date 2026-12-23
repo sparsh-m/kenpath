@@ -7,6 +7,14 @@ from sign_in import Browser, check, psql, redirects_to, refused
 from filing import JPEG, ANDHERI, citizen, send_complaint, filed_number, wait_for_suggestion
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 100
+
+
+def unique_jpeg(tag):
+    return JPEG + f'-{tag}'.encode()
+
+
+def unique_png(tag):
+    return PNG + f'-{tag}'.encode()
 from routing import COLABA, act, card as co_card, case, forms, officer_id
 from inspection import photo_hidden, photo_request, post_multipart
 from ward import submit_inspection, ward_act
@@ -142,11 +150,12 @@ def main():
     finally:
         psql("DELETE FROM users WHERE staff_id = 'TESTWORKLOAD'")
 
-    # Successful completion & closure (2 photos + note).
+    # Successful completion & closure (2 unique photos + note).
     res_close_high = post_multipart(
         fo1, f'/field-officer/{high_id}',
         high_fields + [('id', high_id), ('note', 'Kerb rebuilt and cured cleanly.')],
-        [('photos', 'after1.jpg', 'image/jpeg', JPEG), ('photos', 'after2.png', 'image/png', PNG)],
+        [('photos', 'after1.jpg', 'image/jpeg', unique_jpeg('high-1')),
+         ('photos', 'after2.png', 'image/png', unique_png('high-2'))],
     )
     check(redirects_to(res_close_high, '/field-officer') and high_case in res_close_high[1],
           'completion redirects with closed tracking banner')
@@ -171,7 +180,7 @@ def main():
     res_close_overdue = post_multipart(
         fo1, f'/field-officer/{overdue_id}',
         overdue_fields + [('id', overdue_id), ('note', '')],
-        [('photos', 'fixed.jpg', 'image/jpeg', JPEG)],
+        [('photos', 'fixed.jpg', 'image/jpeg', unique_jpeg('overdue-1'))],
     )
     check(redirects_to(res_close_overdue, '/field-officer') and overdue_case in res_close_overdue[1],
           'completion succeeds with empty optional note')
@@ -182,7 +191,7 @@ def main():
     res_close_light = post_multipart(
         fo2, f'/field-officer/{light_id}',
         light_fields + [('id', light_id), ('note', 'Lamp glowing at 20:30.')],
-        [('photos', 'night.jpg', 'image/jpeg', JPEG)],
+        [('photos', 'night.jpg', 'image/jpeg', unique_jpeg('light-1'))],
     )
     check(redirects_to(res_close_light, '/field-officer') and streetlight_case in res_close_light[1],
           'streetlight case closes with night completion photo')

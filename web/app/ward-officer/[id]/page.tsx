@@ -10,10 +10,11 @@ import { getComplaintRules, listCatalogueRules, RULE_LABEL_KEYS } from '@/lib/ru
 import { getWardCase } from '@/lib/ward';
 import { CaseHistory } from '../../case-history';
 import { PointMap } from '../../complaint-officer/point-map';
+import { PhotoAuthenticityMeta, type PhotoCheckLabels } from '../../photo-checks-badges';
 import { PriorityFacts, PriorityOverrideForm, type PriorityPanelLabels } from '../../priority-panel';
 import { RulesPanel, type RulesPanelLabels } from '../../rules-panel';
 import { manageRule, overridePriority } from '../actions';
-import { FlaggedDecisionForms, WardInspectedReview } from './decision-form';
+import { FlaggedDecisionForms, WardCompletionReviewForms, WardInspectedReview } from './decision-form';
 
 export default async function WardCasePage({ params }: { params: Promise<{ id: string }> }) {
   const staff = await requireRole('ward_officer');
@@ -69,9 +70,11 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
   const backHref =
     c.status === 'flagged'
       ? '/ward-officer?tab=flagged'
-      : c.status === 'inspected'
-        ? '/ward-officer'
-        : '/ward-officer?tab=decided';
+      : c.status === 'completion_review'
+        ? '/ward-officer?tab=completions'
+        : c.status === 'inspected'
+          ? '/ward-officer'
+          : '/ward-officer?tab=decided';
 
   const contradictions = Array.isArray(c.open_review?.ai_contradictions)
     ? c.open_review.ai_contradictions.filter((x): x is string => typeof x === 'string' && x.length > 0)
@@ -103,6 +106,20 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
     'caseInvalid', 'reasonNeeded', 'needOrder', 'needDuplicate', 'invalidDuplicate',
   ] as const;
   const flaggedLabels = Object.fromEntries(flaggedLabelKeys.map((k) => [k, t(k)])) as Record<(typeof flaggedLabelKeys)[number], string>;
+
+  const completionReviewLabelKeys = [
+    'acceptCompletionHeading', 'optionalReason', 'acceptCompletionAction',
+    'returnCompletionHeading', 'returnCompletionReason', 'returnCompletionAction',
+    'caseInvalid', 'reasonNeeded', 'needOrder', 'needDuplicate', 'invalidDuplicate',
+  ] as const;
+  const completionReviewLabels = Object.fromEntries(completionReviewLabelKeys.map((k) => [k, t(k)])) as Record<(typeof completionReviewLabelKeys)[number], string>;
+
+  const photoCheckLabelKeys = [
+    'captureSourceCamera', 'captureSourceFile', 'captureDistanceMetres', 'c2paPresentTag',
+    'exifDeviceLabel', 'photoFlag_reused_photo', 'photoFlag_location_mismatch',
+    'photoFlag_ai_or_edited_marker', 'photoFlag_c2pa_ai_claim', 'reusedFromLabel',
+  ] as const;
+  const photoCheckLabels = Object.fromEntries(photoCheckLabelKeys.map((k) => [k, t(k)])) as PhotoCheckLabels;
 
   const candidateOptions = c.duplicate_candidates.map((cand) => {
     const candType = cand.type
@@ -248,11 +265,14 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
               <p className="whitespace-pre-line text-sm">{c.inspection.report}</p>
             </div>
           )}
-          {c.inspection_photos.length > 0 && (
+          {c.inspection_photo_checks.length > 0 && (
             <div className="grid gap-3 sm:grid-cols-3">
-              {c.inspection_photos.map((p) => (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img key={p} src={`/photos/${p}`} alt={t('inspectionPhotos')} className="h-40 w-full rounded-md object-cover" />
+              {c.inspection_photo_checks.map((p) => (
+                <div key={p.id} className="space-y-2 rounded-md border border-slate-200 p-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={`/photos/${p.id}`} alt={t('inspectionPhotos')} className="h-40 w-full rounded object-cover" />
+                  <PhotoAuthenticityMeta photo={p} labels={photoCheckLabels} />
+                </div>
               ))}
             </div>
           )}
@@ -331,13 +351,35 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
 
       {(c.completion || c.completion_photos.length > 0) && (
         <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <h2 className="text-lg font-bold">{t('completionDetailsHeading')}</h2>
+          <h2 className="text-lg font-bold">
+            {c.status === 'completion_review' ? t('completionReviewHeading') : t('completionDetailsHeading')}
+          </h2>
           <p className="text-sm text-slate-600">
-            {t('closedAt')}: {time.format(c.closed_at ?? c.completion!.submitted_at)}
+            {c.status === 'closed' ? t('closedAt') : t('submittedAt')}:{' '}
+            {time.format(c.closed_at ?? c.completion!.submitted_at)}
             {c.completion?.officer ? ` · ${c.completion.officer}` : ''}
           </p>
           {c.completion_proof === 'night_photo' && (
             <p className="inline-block rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs text-indigo-900">{t('nightPhotoProof')}</p>
+          )}
+          {c.completion?.ai_improvement && (
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 text-sm">
+              <p>
+                {t('aiImprovementLabel')}: <strong>{t(`aiVerdict_${c.completion.ai_improvement}` as never)}</strong>
+                {c.completion.ai_model && (
+                  <span className="ml-2 rounded-full bg-white px-2 py-0.5 text-xs text-slate-600">
+                    {t('aiModelLabel', { model: c.completion.ai_model })}
+                  </span>
+                )}
+              </p>
+              {c.completion.ai_improvement_note && <p className="mt-1 text-slate-700">{c.completion.ai_improvement_note}</p>}
+            </div>
+          )}
+          {c.completion && c.completion.ai_status === 'off' && (
+            <p className="text-xs text-slate-600">{t('aiPhotoOffNotice')}</p>
+          )}
+          {c.completion && c.completion.ai_status === 'failed' && (
+            <p className="text-xs text-amber-800">{t('aiPhotoFailedNotice')}</p>
           )}
           {c.completion?.note && (
             <div>
@@ -345,18 +387,71 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
               <p className="whitespace-pre-line text-sm">{c.completion.note}</p>
             </div>
           )}
-          {c.completion_photos.length > 0 && (
-            <div className="grid gap-3 sm:grid-cols-3">
-              {c.completion_photos.map((p) => (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img key={p} src={`/photos/${p}`} alt={t('completionPhotosLabel')} className="h-40 w-full rounded-md object-cover" />
+
+          {c.status === 'completion_review' && (c.photos.length > 0 || c.inspection_photos.length > 0) && (
+            <div className="space-y-2">
+              <h3 className="text-sm font-semibold text-slate-700">{t('beforePhotosHeading')}</h3>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {[...c.photos, ...c.inspection_photos].map((p) => (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={`before-${p}`} src={`/photos/${p}`} alt={t('beforePhotosHeading')} className="h-36 w-full rounded-md object-cover" />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {c.completion && c.completion.photos.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-sm font-semibold text-slate-700">{t('completionPhotosLabel')}</h3>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {c.completion.photos.map((p) => (
+                  <div key={p.id} className="space-y-2 rounded-md border border-slate-200 p-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={`/photos/${p.id}`} alt={t('completionPhotosLabel')} className="h-40 w-full rounded object-cover" />
+                    <PhotoAuthenticityMeta photo={p} labels={photoCheckLabels} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {c.completion?.ward_decision && (
+            <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm">
+              <p className="font-semibold">{t(`decision_${c.completion.ward_decision}` as never)}</p>
+              {c.completion.ward_reason && <p className="mt-1 text-slate-700">{c.completion.ward_reason}</p>}
+            </div>
+          )}
+
+          {c.completions.length > 1 && (
+            <div className="space-y-2 border-t border-slate-200 pt-3">
+              <h3 className="text-sm font-semibold text-slate-700">{t('previousCompletionAttempts')}</h3>
+              {c.completions.slice(1).map((prev) => (
+                <div key={prev.id} className="space-y-2 rounded-lg border border-slate-200 p-3 text-xs">
+                  <p className="text-slate-600">
+                    {t('submittedAt')}: {time.format(prev.submitted_at)}
+                    {prev.ward_decision && ` · ${t(`decision_${prev.ward_decision}` as never)}`}
+                  </p>
+                  {prev.ward_reason && <p className="text-amber-900">{prev.ward_reason}</p>}
+                  {prev.photos.length > 0 && (
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      {prev.photos.map((p) => (
+                        <div key={p.id} className="space-y-1">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={`/photos/${p.id}`} alt={t('completionPhotosLabel')} className="h-28 w-full rounded object-cover" />
+                          <PhotoAuthenticityMeta photo={p} labels={photoCheckLabels} />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
           )}
-          <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
-            {t('aiCompletionHookNotice')}
-          </p>
         </section>
+      )}
+
+      {c.status === 'completion_review' && (
+        <WardCompletionReviewForms caseId={c.id} labels={completionReviewLabels} />
       )}
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">

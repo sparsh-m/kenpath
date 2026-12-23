@@ -1,8 +1,9 @@
 'use client';
 
-import { useActionState, useEffect, useRef, useState } from 'react';
+import { useActionState, useEffect, useState } from 'react';
 import { button, errorBox, field, plainButton } from '../../ui';
 import { inspect, returnToRouting, type InspectionFormState, type ReturnFormState } from '../actions';
+import { CameraCapture, type CameraCaptureLabels } from './camera-capture';
 
 type ChecklistView = { raw: string; label: string; checked: boolean; note: string };
 
@@ -16,7 +17,8 @@ type Labels = Record<
   | 'returnCase' | 'returnReason' | 'caseInvalid' | 'needPhoto' | 'needInspectionPhoto' | 'needReport'
   | 'tooManyPhotos' | 'invalidCost' | 'reasonNeeded' | 'low' | 'medium' | 'high',
   string
->;
+> &
+  Omit<CameraCaptureLabels, 'inputLabel'>;
 
 export function InspectionForm({
   caseId,
@@ -40,11 +42,11 @@ export function InspectionForm({
   const [lastAppliedDraft, setLastAppliedDraft] = useState<string | null>(null);
   const [confirmReplace, setConfirmReplace] = useState(false);
   const [appliedNotice, setAppliedNotice] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [resetSignal, setResetSignal] = useState(0);
 
   useEffect(() => {
-    if (state.saved && fileInputRef.current) {
-      fileInputRef.current.value = '';
+    if (state.saved) {
+      setResetSignal((n) => n + 1);
     }
   }, [state]);
 
@@ -124,18 +126,22 @@ export function InspectionForm({
       )}
 
       {existingPhotosCount < 3 && (
-        <label className="block">
-          {labels.inspectionPhotos} ({existingPhotosCount}/3)
-          <input
-            ref={fileInputRef}
-            name="photos"
-            type="file"
-            accept="image/jpeg,image/png"
-            capture="environment"
-            multiple
-            className={`${field} py-2`}
-          />
-        </label>
+        <CameraCapture
+          maxPhotos={3 - existingPhotosCount}
+          resetSignal={resetSignal}
+          labels={{
+            inputLabel: `${labels.inspectionPhotos} (${existingPhotosCount}/3)`,
+            openCamera: labels.openCamera,
+            captureFrame: labels.captureFrame,
+            closeCamera: labels.closeCamera,
+            cameraUnavailable: labels.cameraUnavailable,
+            gpsReady: labels.gpsReady,
+            gpsUnavailable: labels.gpsUnavailable,
+            cameraCapturedTag: labels.cameraCapturedTag,
+            fileFallbackTag: labels.fileFallbackTag,
+            removeSelectedPhoto: labels.removeSelectedPhoto,
+          }}
+        />
       )}
 
       <label className="block">

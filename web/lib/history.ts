@@ -183,8 +183,40 @@ export function formatCaseHistory(rows: CaseHistoryRow[], ctx: FormatCtx): Histo
       if (str(n.completion_proof) === 'night_photo') {
         details.push(ctx.t('nightPhotoProof' as never));
       }
+      const aiImp = str(n.ai_improvement);
+      if (aiImp && ['improved', 'not_improved', 'cannot_tell'].includes(aiImp)) {
+        details.push(`${ctx.t('aiImprovementLabel' as never)}: ${ctx.t(`aiVerdict_${aiImp}` as never)}`);
+      }
       const note = str(n.note);
       if (note) details.push(`${ctx.t('completionNote' as never)}: ${note}`);
+    } else if (r.action === 'completion_flagged') {
+      if (typeof n.photos === 'number') {
+        details.push(`${ctx.t('completionPhotosCount' as never)}: ${n.photos}`);
+      }
+      const aiImp = str(n.ai_improvement);
+      if (aiImp && ['improved', 'not_improved', 'cannot_tell'].includes(aiImp)) {
+        details.push(`${ctx.t('aiImprovementLabel' as never)}: ${ctx.t(`aiVerdict_${aiImp}` as never)}`);
+      }
+      if (Array.isArray(n.flags) && n.flags.length > 0) {
+        const flagLabels = n.flags
+          .filter((f): f is string => typeof f === 'string' && f.length > 0)
+          .map((f) => ctx.t(`photoFlag_${f}` as never));
+        if (flagLabels.length > 0) details.push(flagLabels.join(', '));
+      }
+      const note = str(n.note);
+      if (note) details.push(`${ctx.t('completionNote' as never)}: ${note}`);
+    } else if (r.action === 'completion_accepted') {
+      const aiImp = str(n.ai_improvement);
+      if (aiImp && ['improved', 'not_improved', 'cannot_tell'].includes(aiImp)) {
+        details.push(`${ctx.t('aiImprovementLabel' as never)}: ${ctx.t(`aiVerdict_${aiImp}` as never)}`);
+      }
+      const reason = str(n.reason);
+      if (reason) details.push(`${ctx.t('decisionReason' as never)}: ${reason}`);
+    } else if (r.action === 'completion_returned') {
+      const officer = str(n.officer);
+      const reason = str(n.reason);
+      if (officer) details.push(`${ctx.t('fieldOfficer' as never)}: ${officer}`);
+      if (reason) details.push(`${ctx.t('returnReason' as never)}: ${reason}`);
     } else if (r.action === 'case_overdue') {
       const deadlineRaw = str(n.deadline_at);
       if (deadlineRaw) {

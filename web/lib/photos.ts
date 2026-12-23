@@ -43,3 +43,7 @@ export async function readPhotoDataUrl(id: string, contentType: string) {
   const bytes = await readFile(`${uploadDir()}/${id}`);
   return `data:${contentType};base64,${bytes.toString('base64')}`;
 }
+
+export function photoToDataUrl(photo: Pick<Photo, 'type' | 'data'>) {
+  return `data:${photo.type};base64,${photo.data.toString('base64')}`;
+}

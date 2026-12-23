@@ -172,7 +172,7 @@ export async function officersFor(caseIds: string[]) {
       FROM complaints c
       JOIN user_wards w ON w.ward = c.ward
       JOIN users u ON u.id = w.user_id AND u.role = 'field_officer' AND u.active
-      LEFT JOIN complaints o ON o.officer_id = u.id AND o.status IN ('assigned','inspected','approved') AND o.id <> c.id
+      LEFT JOIN complaints o ON o.officer_id = u.id AND o.status IN ('assigned','inspected','approved','completion_review') AND o.id <> c.id
      WHERE c.id = ANY(${caseIds}::bigint[])
      GROUP BY c.id, u.id
      ORDER BY open, metres NULLS LAST, u.staff_id`;

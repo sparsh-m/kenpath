@@ -19,7 +19,7 @@ const URGENCY_STYLE = { high: 'bg-red-100 text-red-800', medium: 'bg-amber-100 t
 export default async function FieldOfficer({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string; submitted?: string; returned?: string; closed?: string }>;
+  searchParams: Promise<{ tab?: string; submitted?: string; returned?: string; closed?: string; held?: string }>;
 }) {
   const staff = await requireRole('field_officer');
   const { t, name, lang } = await getI18n();
@@ -64,6 +64,11 @@ export default async function FieldOfficer({
       {params.closed && /^WP-\d{4}-\d+$/.test(params.closed) && (
         <p role="status" className="mt-2 rounded-md border border-green-300 bg-green-50 px-3 py-2">
           {t('caseClosedBanner')} <strong>{params.closed}</strong>
+        </p>
+      )}
+      {params.held && /^WP-\d{4}-\d+$/.test(params.held) && (
+        <p role="status" className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2">
+          {t('completionHeldBanner')} <strong>{params.held}</strong>
         </p>
       )}
 
@@ -120,6 +125,12 @@ export default async function FieldOfficer({
                         {r.completion_proof === 'night_photo' && tab === 'approved' && (
                           <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-indigo-900">{t('nightPhotoBadge')}</span>
                         )}
+                        {r.completion_return_reason && tab === 'approved' && (
+                          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900">{t('completionReturnedByWard')}</span>
+                        )}
+                        {tab === 'submitted' && r.status === 'completion_review' && (
+                          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900">{t('status_completion_review')}</span>
+                        )}
                         {tab === 'closed' && (
                           <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-green-800">{t('status_closed')}</span>
                         )}
@@ -128,6 +139,11 @@ export default async function FieldOfficer({
                       {r.ward_return_reason && tab === 'pending' && (
                         <p className="text-sm text-amber-900">
                           {t('wardReturnReason')}: {r.ward_return_reason}
+                        </p>
+                      )}
+                      {r.completion_return_reason && tab === 'approved' && (
+                        <p className="text-sm text-amber-900">
+                          {t('wardReturnReason')}: {r.completion_return_reason}
                         </p>
                       )}
                       <p className="text-sm text-slate-600">

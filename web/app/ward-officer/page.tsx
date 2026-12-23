@@ -8,7 +8,12 @@ import { countWardCases, listWardCases, WARD_TABS, type WardTab } from '@/lib/wa
 import { PriorityFacts } from '../priority-panel';
 import { button } from '../ui';
 
-const TAB_LABELS = { review: 'tabToReview', flagged: 'tabFlagged', decided: 'tabDecided' } as const;
+const TAB_LABELS = {
+  review: 'tabToReview',
+  completions: 'tabCompletionReview',
+  flagged: 'tabFlagged',
+  decided: 'tabDecided',
+} as const;
 const URGENCY_STYLE = { high: 'bg-red-100 text-red-800', medium: 'bg-amber-100 text-amber-800', low: 'bg-slate-100 text-slate-700' };
 const DECISION_STYLE = {
   approved: 'bg-green-100 text-green-800',
@@ -21,7 +26,16 @@ const DECISION_STYLE = {
 export default async function WardOfficer({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string; approved?: string; returned?: string; rejected?: string; closed?: string; routed?: string }>;
+  searchParams: Promise<{
+    tab?: string;
+    approved?: string;
+    returned?: string;
+    rejected?: string;
+    closed?: string;
+    routed?: string;
+    accepted?: string;
+    compReturned?: string;
+  }>;
 }) {
   const staff = await requireRole('ward_officer');
   const { t, name, lang } = await getI18n();
@@ -54,6 +68,8 @@ export default async function WardOfficer({
     { key: params.rejected, text: t('caseRejectedBanner'), cls: 'border-red-300 bg-red-50' },
     { key: params.closed, text: t('flagClosedBanner'), cls: 'border-slate-300 bg-slate-100' },
     { key: params.routed, text: t('flagReturnedBanner'), cls: 'border-amber-300 bg-amber-50' },
+    { key: params.accepted, text: t('completionAcceptedBanner'), cls: 'border-green-300 bg-green-50' },
+    { key: params.compReturned, text: t('completionReturnedBanner'), cls: 'border-amber-300 bg-amber-50' },
   ].filter((b) => b.key && /^WP-\d{4}-\d+$/.test(b.key));
 
   return (
@@ -123,6 +139,14 @@ export default async function WardOfficer({
                             {t('flagReason')}: {t(r.flag_reason)}
                           </span>
                         )}
+                        {tab === 'completions' && r.completion_ai_improvement && (
+                          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900">
+                            {t('aiImprovementLabel')}: {t(`aiVerdict_${r.completion_ai_improvement}` as never)}
+                          </span>
+                        )}
+                        {tab === 'completions' && r.completion_has_ai14_flags && (
+                          <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-red-800">{t('photoAuthenticityFlaggedBadge')}</span>
+                        )}
                         {r.decision && tab === 'decided' && (
                           <span className={`rounded-full px-2.5 py-0.5 ${DECISION_STYLE[r.decision]}`}>
                             {t(`decision_${r.decision}`)}
@@ -158,6 +182,11 @@ export default async function WardOfficer({
                       {r.submitted_at && tab === 'review' && (
                         <p className="text-sm text-slate-600">
                           {t('submittedAt')}: {time.format(r.submitted_at)}
+                        </p>
+                      )}
+                      {r.completion_submitted_at && tab === 'completions' && (
+                        <p className="text-sm text-slate-600">
+                          {t('submittedAt')}: {time.format(r.completion_submitted_at)}
                         </p>
                       )}
                       {r.decided_at && tab === 'decided' && (

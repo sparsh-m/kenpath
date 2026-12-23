@@ -3,10 +3,12 @@
 import { useActionState, useState } from 'react';
 import { button, errorBox, field, plainButton } from '../../ui';
 import {
+  acceptCompletion,
   approve,
   closeFlagged,
   refreshAiSummary,
   reject,
+  returnCompletion,
   returnFlagged,
   returnToField,
   type WardFormState,
@@ -29,6 +31,13 @@ type InspectedLabels = Record<
 type FlaggedLabels = Record<
   | 'closeFlaggedHeading' | 'duplicateOf' | 'noDuplicate' | 'closeReason' | 'orderText' | 'closeFlaggedAction'
   | 'returnCoHeading' | 'returnCoReason' | 'returnCoAction'
+  | 'caseInvalid' | 'reasonNeeded' | 'needOrder' | 'needDuplicate' | 'invalidDuplicate',
+  string
+>;
+
+type CompletionReviewLabels = Record<
+  | 'acceptCompletionHeading' | 'optionalReason' | 'acceptCompletionAction'
+  | 'returnCompletionHeading' | 'returnCompletionReason' | 'returnCompletionAction'
   | 'caseInvalid' | 'reasonNeeded' | 'needOrder' | 'needDuplicate' | 'invalidDuplicate',
   string
 >;
@@ -361,6 +370,49 @@ export function FlaggedDecisionForms({
         </label>
         <button disabled={returnPending} className={plainButton}>
           {labels.returnCoAction}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+export function WardCompletionReviewForms({
+  caseId,
+  labels,
+}: {
+  caseId: string;
+  labels: CompletionReviewLabels;
+}) {
+  const [acceptState, acceptAction, acceptPending] = useActionState<WardFormState, FormData>(acceptCompletion, {});
+  const [returnState, returnAction, returnPending] = useActionState<WardFormState, FormData>(returnCompletion, {});
+
+  return (
+    <div className="space-y-4">
+      <form action={acceptAction} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <h2 className="text-lg font-bold">{labels.acceptCompletionHeading}</h2>
+        <ErrorAlert state={acceptState} labels={labels} />
+        <input type="hidden" name="id" value={caseId} />
+        <input type="hidden" name="kind" value="accept_completion" />
+        <label className="block">
+          {labels.optionalReason}
+          <input name="reason" maxLength={1000} className={field} />
+        </label>
+        <button disabled={acceptPending} className={`${button} w-full`}>
+          {labels.acceptCompletionAction}
+        </button>
+      </form>
+
+      <form action={returnAction} className="space-y-3 rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
+        <h2 className="text-lg font-bold">{labels.returnCompletionHeading}</h2>
+        <ErrorAlert state={returnState} labels={labels} />
+        <input type="hidden" name="id" value={caseId} />
+        <input type="hidden" name="kind" value="return_completion" />
+        <label className="block">
+          {labels.returnCompletionReason}
+          <input name="reason" maxLength={500} required className={field} />
+        </label>
+        <button disabled={returnPending} className={plainButton}>
+          {labels.returnCompletionAction}
         </button>
       </form>
     </div>

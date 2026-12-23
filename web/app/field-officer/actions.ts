@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import { after } from 'next/server';
 import { clientAddress, requireRole } from '@/lib/auth/staff';
 import { completeCase, type CompletionError } from '@/lib/completions';
+import { getI18n } from '@/lib/i18n';
 import {
   deleteDraftPhoto,
   type InspectionAiStatus,
@@ -12,6 +13,7 @@ import {
   runInspectionDraft,
   saveOrSubmitInspection,
 } from '@/lib/inspections';
+import { parseCaptureMeta } from '@/lib/photo-checks';
 import { parsePhotoUploads } from '@/lib/photos';
 import { overrideCasePriority, type PriorityFormState } from '@/lib/priority';
 import { handleRuleFormAction, type RuleFormState } from '@/lib/rules';
@@ -45,6 +47,7 @@ export async function inspect(_: InspectionFormState, form: FormData): Promise<I
 
   const photos = await parsePhotoUploads(form, 'photos');
   if (!photos) return { error: 'needPhoto' };
+  const captureMeta = parseCaptureMeta(form, photos.length);
 
   const count = Math.max(0, Math.min(20, Number(form.get('checklistCount') || 0)));
   const checks: boolean[] = [];
@@ -75,6 +78,7 @@ export async function inspect(_: InspectionFormState, form: FormData): Promise<I
       report: text(form, 'report'),
     },
     photos,
+    captureMeta,
     submit,
     address: await clientAddress(),
   });
@@ -137,12 +141,16 @@ export async function complete(_: CompletionFormState, form: FormData): Promise<
   const photos = await parsePhotoUploads(form, 'photos');
   if (!photos) return { error: 'needPhoto' };
   if (photos.length < 1) return { error: 'needCompletionPhoto' };
+  const captureMeta = parseCaptureMeta(form, photos.length);
+  const { lang } = await getI18n();
 
   const res = await completeCase({
     actor: staff,
     caseId,
     note: text(form, 'note'),
     photos,
+    captureMeta,
+    lang,
     address: await clientAddress(),
   });
   if (!res.ok) return { error: res.error };
@@ -152,6 +160,9 @@ export async function complete(_: CompletionFormState, form: FormData): Promise<
   revalidatePath('/ward-officer');
   revalidatePath(`/ward-officer/${caseId}`);
   revalidatePath('/complaint-officer');
+  if (res.heldForReview) {
+    redirect(`/field-officer?tab=submitted&held=${res.trackingNumber}`);
+  }
   redirect(`/field-officer?tab=approved&closed=${res.trackingNumber}`);
 }
 

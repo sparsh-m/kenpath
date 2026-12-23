@@ -5,11 +5,13 @@ import { db, transaction } from '@/lib/db';
 import { createI18n, type Lang } from '@/lib/i18n';
 import type { ChecklistEntry, InspectionRecord } from '@/lib/inspections';
 import { generateWardSummary, hasOpenRouterKey } from '@/lib/openrouter';
+import type { PhotoCheckSummary } from '@/lib/photo-checks';
 import { readPhotoDataUrl } from '@/lib/photos';
 import { getComplaintRules } from '@/lib/rules';
 
 export const WARD_TABS = {
   review: ['inspected'],
+  completions: ['completion_review'],
   flagged: ['flagged'],
   decided: ['approved', 'rejected', 'closed'],
 } as const;
@@ -46,6 +48,9 @@ export type WardCaseSummary = {
   closed_at: Date | null;
   decision: WardDecision | null;
   has_completion: boolean;
+  completion_submitted_at: Date | null;
+  completion_ai_improvement: string | null;
+  completion_has_ai14_flags: boolean;
   photos: string[];
 };
 
@@ -83,15 +88,20 @@ export type WardCompletionRecord = {
   officer: string | null;
   note: string | null;
   submitted_at: Date;
+  ai_status: string;
   ai_improvement: string | null;
   ai_improvement_note: string | null;
   ai_model: string | null;
   ward_decision: WardDecision | null;
   ward_reason: string | null;
   ward_decided_at: Date | null;
+  photos: PhotoCheckSummary[];
 };
 
-export type WardCaseDetail = Omit<WardCaseSummary, 'decided_at' | 'decision' | 'has_completion'> & {
+export type WardCaseDetail = Omit<
+  WardCaseSummary,
+  'decided_at' | 'decision' | 'has_completion' | 'completion_submitted_at' | 'completion_ai_improvement' | 'completion_has_ai14_flags'
+> & {
   source: 'online' | 'walk_in' | 'phone';
   lng: number;
   lat: number;
@@ -111,7 +121,9 @@ export type WardCaseDetail = Omit<WardCaseSummary, 'decided_at' | 'decision' | '
   emergency_note: string | null;
   inspection: InspectionRecord | null;
   inspection_photos: string[];
+  inspection_photo_checks: PhotoCheckSummary[];
   completion: WardCompletionRecord | null;
+  completions: WardCompletionRecord[];
   completion_photos: string[];
   open_review: WardReviewRecord | null;
   reviews: WardReviewRecord[];
@@ -135,7 +147,10 @@ export async function listWardCases(wards: string[], tab: WardTab) {
            sub.submitted_at,
            c.flag_reason::text AS flag_reason, c.flag_note,
            rev.decided_at, c.closed_at, rev.decision::text AS decision,
-           EXISTS(SELECT 1 FROM completions WHERE complaint_id = c.id) AS has_completion,
+           (comp.id IS NOT NULL) AS has_completion,
+           comp.submitted_at AS completion_submitted_at,
+           comp.ai_improvement AS completion_ai_improvement,
+           coalesce(comp.has_ai14_flags, false) AS completion_has_ai14_flags,
            ARRAY(
              SELECT id::text FROM complaint_photos
               WHERE complaint_id = c.id AND kind IN ('complaint', 'inspection', 'completion')
@@ -160,6 +175,16 @@ export async function listWardCases(wards: string[], tab: WardTab) {
          WHERE complaint_id = c.id AND decided_at IS NOT NULL
          ORDER BY decided_at DESC, id DESC LIMIT 1
       ) rev ON true
+      LEFT JOIN LATERAL (
+        SELECT cmp.id, cmp.submitted_at, cmp.ai_improvement,
+               EXISTS(
+                 SELECT 1 FROM complaint_photos cp
+                  WHERE cp.completion_id = cmp.id AND jsonb_array_length(cp.ai_authenticity_flags) > 0
+               ) AS has_ai14_flags
+          FROM completions cmp
+         WHERE cmp.complaint_id = c.id
+         ORDER BY cmp.submitted_at DESC, cmp.id DESC LIMIT 1
+      ) comp ON true
      WHERE c.ward::text = ANY(${wards}) AND c.status::text = ANY(${[...WARD_TABS[tab]]})
      ORDER BY CASE WHEN ${tab} = 'decided' THEN coalesce(c.closed_at, rev.decided_at) END DESC NULLS LAST,
               (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) DESC,
@@ -167,7 +192,7 @@ export async function listWardCases(wards: string[], tab: WardTab) {
               (c.urgency IS NOT NULL OR c.priority_override IS NOT NULL) DESC,
               prio.priority_score DESC,
               c.deadline_at ASC NULLS LAST,
-              sub.submitted_at ASC NULLS LAST,
+              CASE WHEN ${tab} = 'completions' THEN comp.submitted_at ELSE sub.submitted_at END ASC NULLS LAST,
               c.created_at ASC
      LIMIT 50`;
   return [...rows];
@@ -177,7 +202,7 @@ export async function countWardCases(wards: string[]) {
   const rows = await db()<{ status: string; n: number }[]>`
     SELECT status::text AS status, count(*)::int AS n
       FROM complaints
-     WHERE ward::text = ANY(${wards}) AND status IN ('inspected', 'flagged', 'approved', 'rejected', 'closed')
+     WHERE ward::text = ANY(${wards}) AND status IN ('inspected', 'completion_review', 'flagged', 'approved', 'rejected', 'closed')
      GROUP BY 1`;
   const of = new Map(rows.map((r) => [r.status, r.n]));
   return Object.fromEntries(
@@ -189,7 +214,18 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
   if (!/^\d+$/.test(caseId)) return null;
   const sql = db();
   const [c] = await sql<
-    Omit<WardCaseDetail, 'inspection' | 'inspection_photos' | 'completion' | 'completion_photos' | 'open_review' | 'reviews' | 'duplicate_candidates'>[]
+    Omit<
+      WardCaseDetail,
+      | 'inspection'
+      | 'inspection_photos'
+      | 'inspection_photo_checks'
+      | 'completion'
+      | 'completions'
+      | 'completion_photos'
+      | 'open_review'
+      | 'reviews'
+      | 'duplicate_candidates'
+    >[]
   >`
     SELECT c.id, c.tracking_number, c.status, c.source, c.description, c.ward::text AS ward,
            c.type::text AS type, c.suggested_type::text AS suggested_type,
@@ -231,7 +267,7 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
          ORDER BY submitted_at DESC, id DESC LIMIT 1
       ) sub ON true
      WHERE c.id = ${caseId} AND c.ward::text = ANY(${wards})
-       AND c.status IN ('inspected', 'flagged', 'approved', 'rejected', 'closed')`;
+       AND c.status IN ('inspected', 'completion_review', 'flagged', 'approved', 'rejected', 'closed')`;
   if (!c) return null;
 
   const [inspection] = await sql<InspectionRecord[]>`
@@ -242,14 +278,21 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
      ORDER BY submitted_at DESC, id DESC
      LIMIT 1`;
 
-  const inspectionPhotos = inspection
-    ? (
-        await sql<{ id: string }[]>`
-          SELECT p.id::text AS id FROM complaint_photos p JOIN inspections i ON i.id = p.inspection_id
+  const inspectionPhotoChecks: PhotoCheckSummary[] = inspection
+    ? [
+        ...(await sql<PhotoCheckSummary[]>`
+          SELECT p.id::text AS id, p.capture_source, p.captured_at, p.capture_distance_m, p.capture_accuracy_m,
+                 p.exif_meta, p.c2pa_present, p.ai_authenticity_flags, p.reused_from_photo_id::text AS reused_from_photo_id,
+                 rc.tracking_number AS reused_from_tracking
+            FROM complaint_photos p
+            JOIN inspections i ON i.id = p.inspection_id
+            LEFT JOIN complaint_photos rp ON rp.id = p.reused_from_photo_id
+            LEFT JOIN complaints rc ON rc.id = rp.complaint_id
            WHERE p.complaint_id = ${caseId} AND p.kind = 'inspection' AND i.submitted_at IS NOT NULL
-           ORDER BY p.created_at, p.id`
-      ).map((p) => p.id)
+           ORDER BY p.created_at, p.id`),
+      ]
     : [];
+  const inspectionPhotos = inspectionPhotoChecks.map((p) => p.id);
 
   const [openReview] = await sql<WardReviewRecord[]>`
     SELECT id, decision::text AS decision, reason, order_text, duplicate_of_id,
@@ -288,32 +331,54 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
            LIMIT 30`
       : [];
 
-  const [completion] = await sql<WardCompletionRecord[]>`
+  const rawCompletions = await sql<Omit<WardCompletionRecord, 'photos'>[]>`
     SELECT comp.id,
            CASE WHEN co.id IS NOT NULL THEN co.staff_id || ' · ' || co.name ELSE NULL END AS officer,
            comp.note, comp.submitted_at,
+           comp.ai_status::text AS ai_status,
            comp.ai_improvement, comp.ai_improvement_note, comp.ai_model,
            comp.ward_decision::text AS ward_decision, comp.ward_reason, comp.ward_decided_at
       FROM completions comp
       LEFT JOIN users co ON co.id = comp.officer_id
      WHERE comp.complaint_id = ${caseId}
-     ORDER BY comp.submitted_at DESC, comp.id DESC
-     LIMIT 1`;
+     ORDER BY comp.submitted_at DESC, comp.id DESC`;
 
-  const completionPhotos = completion
-    ? (
-        await sql<{ id: string }[]>`
-          SELECT id::text AS id FROM complaint_photos
-           WHERE complaint_id = ${caseId} AND kind = 'completion'
-           ORDER BY created_at, id`
-      ).map((p) => p.id)
-    : [];
+  const rawCompletionPhotos =
+    rawCompletions.length > 0
+      ? await sql<(PhotoCheckSummary & { completion_id: string | null })[]>`
+          SELECT p.id::text AS id, p.completion_id::text AS completion_id,
+                 p.capture_source, p.captured_at, p.capture_distance_m, p.capture_accuracy_m,
+                 p.exif_meta, p.c2pa_present, p.ai_authenticity_flags, p.reused_from_photo_id::text AS reused_from_photo_id,
+                 rc.tracking_number AS reused_from_tracking
+            FROM complaint_photos p
+            LEFT JOIN complaint_photos rp ON rp.id = p.reused_from_photo_id
+            LEFT JOIN complaints rc ON rc.id = rp.complaint_id
+           WHERE p.complaint_id = ${caseId} AND p.kind = 'completion'
+           ORDER BY p.created_at, p.id`
+      : [];
+
+  const photosByCompletion = new Map<string, PhotoCheckSummary[]>();
+  for (const row of rawCompletionPhotos) {
+    if (!row.completion_id) continue;
+    const { completion_id, ...summary } = row;
+    const list = photosByCompletion.get(completion_id) ?? [];
+    list.push(summary);
+    photosByCompletion.set(completion_id, list);
+  }
+  const completions: WardCompletionRecord[] = rawCompletions.map((comp) => ({
+    ...comp,
+    photos: photosByCompletion.get(comp.id) ?? [],
+  }));
+  const completion = completions[0] ?? null;
+  const completionPhotos = completion ? completion.photos.map((p) => p.id) : [];
 
   return {
     ...c,
     inspection: inspection ?? null,
     inspection_photos: inspectionPhotos,
-    completion: completion ?? null,
+    inspection_photo_checks: inspectionPhotoChecks,
+    completion,
+    completions,
     completion_photos: completionPhotos,
     open_review: openReview ?? null,
     reviews: [...reviews],
@@ -596,6 +661,92 @@ export function returnFlaggedCaseToRouting(actor: Actor, caseId: string, reasonR
       target: c.tracking_number,
       old: { status: 'flagged', flag_reason: c.flag_reason },
       new: { reason },
+      address,
+    });
+    return { ok: true, trackingNumber: c.tracking_number };
+  });
+}
+
+/** Accepts a held completion photo batch and closes the case (W3, D81). */
+export function acceptWardCompletion(actor: Actor, caseId: string, reasonRaw: string, address: string) {
+  const reason = reasonRaw.replace(/\r\n/g, '\n').trim().slice(0, 1000) || null;
+
+  return onWardCase(actor, caseId, ['completion_review'], async (sql, c) => {
+    const [comp] = await sql<{ id: string; ai_improvement: string | null }[]>`
+      SELECT id, ai_improvement
+        FROM completions
+       WHERE complaint_id = ${caseId} AND ward_decision IS NULL
+       ORDER BY submitted_at DESC, id DESC
+       LIMIT 1
+       FOR UPDATE`;
+    if (!comp) return { ok: false, error: 'caseInvalid' };
+
+    await sql`
+      UPDATE completions
+         SET ward_decision = 'approved'::ward_decision,
+             ward_officer_id = ${actor.id},
+             ward_reason = ${reason},
+             ward_decided_at = now()
+       WHERE id = ${comp.id}`;
+
+    await sql`
+      UPDATE complaints
+         SET status = 'closed', closed_at = now(), completion_return_reason = NULL
+       WHERE id = ${caseId}`;
+
+    await record(sql, {
+      actor,
+      action: 'completion_accepted',
+      target: c.tracking_number,
+      old: { status: 'completion_review' },
+      new: {
+        status: 'closed',
+        ...(comp.ai_improvement && { ai_improvement: comp.ai_improvement }),
+        ...(reason && { reason }),
+      },
+      address,
+    });
+    return { ok: true, trackingNumber: c.tracking_number };
+  });
+}
+
+/** Returns a held completion photo batch to the Field Officer for a genuine re-upload (W3, D81). */
+export function returnWardCompletionToField(actor: Actor, caseId: string, reasonRaw: string, address: string) {
+  const reason = reasonRaw.replace(/\r\n/g, '\n').trim().slice(0, 500);
+  if (!reason) return Promise.resolve<WardActionResult>({ ok: false, error: 'reasonNeeded' });
+
+  return onWardCase(actor, caseId, ['completion_review'], async (sql, c) => {
+    if (!c.officer_id) return { ok: false, error: 'caseInvalid' };
+    const [comp] = await sql<{ id: string }[]>`
+      SELECT id
+        FROM completions
+       WHERE complaint_id = ${caseId} AND ward_decision IS NULL
+       ORDER BY submitted_at DESC, id DESC
+       LIMIT 1
+       FOR UPDATE`;
+    if (!comp) return { ok: false, error: 'caseInvalid' };
+
+    const [officer] = await sql<{ staff_id: string }[]>`SELECT staff_id FROM users WHERE id = ${c.officer_id}`;
+
+    await sql`
+      UPDATE completions
+         SET ward_decision = 'returned'::ward_decision,
+             ward_officer_id = ${actor.id},
+             ward_reason = ${reason},
+             ward_decided_at = now()
+       WHERE id = ${comp.id}`;
+
+    await sql`
+      UPDATE complaints
+         SET status = 'approved', completion_return_reason = ${reason}
+       WHERE id = ${caseId}`;
+
+    await record(sql, {
+      actor,
+      action: 'completion_returned',
+      target: c.tracking_number,
+      old: { status: 'completion_review', ...(officer && { officer: officer.staff_id }) },
+      new: { ...(officer && { officer: officer.staff_id }), reason },
       address,
     });
     return { ok: true, trackingNumber: c.tracking_number };

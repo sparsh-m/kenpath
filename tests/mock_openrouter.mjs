@@ -264,6 +264,32 @@ createServer(async (req, res) => {
       });
     }
 
+    if (response_format?.json_schema?.name === 'completion_improvement') {
+      if (text.includes('FAIL_PHOTO_AI')) {
+        return send(502, { error: { code: 502, message: 'photo improvement check failed' } });
+      }
+      const isMarathi = text.includes('Note language: Marathi');
+      let verdict = 'improved';
+      let note = isMarathi
+        ? 'पूर्णता छायाचित्रात समस्या सुटल्याचे स्पष्ट दिसते.'
+        : 'Completion photo shows the reported issue has been resolved.';
+      if (text.includes('NOT_IMPROVED')) {
+        verdict = 'not_improved';
+        note = isMarathi
+          ? 'पूर्णता छायाचित्रात काम अपूर्ण किंवा समस्या कायम असल्याचे दिसते.'
+          : 'Completion photo shows the issue still persists or work is incomplete.';
+      } else if (text.includes('CANNOT_TELL')) {
+        verdict = 'cannot_tell';
+        note = isMarathi
+          ? 'छायाचित्रांवरून सुधारणा निश्चितपणे सांगता येत नाही.'
+          : 'Cannot reliably determine improvement from the submitted photos.';
+      }
+      return send(200, {
+        model: 'mock/photo-model',
+        choices: [{ message: { role: 'assistant', content: JSON.stringify({ verdict, note }) } }],
+      });
+    }
+
     if (text.includes('FAIL_FLAGS')) return send(502, { error: { code: 502, message: 'flag check failed' } });
 
     const upper = text.toUpperCase();

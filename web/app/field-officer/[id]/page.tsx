@@ -10,6 +10,7 @@ import { formatPriorityBadge } from '@/lib/priority';
 import { getComplaintRules, listCatalogueRules, RULE_LABEL_KEYS } from '@/lib/rules';
 import { CaseHistory } from '../../case-history';
 import { PointMap } from '../../complaint-officer/point-map';
+import { PhotoAuthenticityMeta, type PhotoCheckLabels } from '../../photo-checks-badges';
 import { PriorityFacts, PriorityOverrideForm, type PriorityPanelLabels } from '../../priority-panel';
 import { RulesPanel, type RulesPanelLabels } from '../../rules-panel';
 import { CompletionForm } from './completion-form';
@@ -59,6 +60,11 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
     note: activeInspection?.checklist_results?.find((x) => x.item === item)?.note ?? '',
   }));
 
+  const cameraLabelKeys = [
+    'openCamera', 'captureFrame', 'closeCamera', 'cameraUnavailable', 'gpsReady', 'gpsUnavailable',
+    'cameraCapturedTag', 'fileFallbackTag', 'removeSelectedPhoto',
+  ] as const;
+
   const labelKeys = [
     'checklist', 'itemNote', 'inspectionPhotos', 'deletePhoto', 'remarks', 'severity', 'estimatedCost',
     'supplierRef', 'inspectionReport', 'aiInspectionHeading', 'aiInspectionAdvisory', 'runAiDraft',
@@ -68,6 +74,7 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
     'saveDraft', 'draftSavedMessage', 'submitInspection',
     'returnCase', 'returnReason', 'caseInvalid', 'needPhoto', 'needInspectionPhoto', 'needReport',
     'tooManyPhotos', 'invalidCost', 'reasonNeeded', 'low', 'medium', 'high',
+    ...cameraLabelKeys,
   ] as const;
 
   const initialAiGaps = Array.isArray(c.inspection?.ai_gaps)
@@ -77,7 +84,15 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
   const completionLabelKeys = [
     'completionHeading', 'completionPhotosInput', 'completionNoteOptional', 'aiCompletionHookNotice',
     'submitCompletion', 'caseInvalid', 'needPhoto', 'needCompletionPhoto', 'tooManyPhotos',
+    ...cameraLabelKeys,
   ] as const;
+
+  const photoCheckLabelKeys = [
+    'captureSourceCamera', 'captureSourceFile', 'captureDistanceMetres', 'c2paPresentTag',
+    'exifDeviceLabel', 'photoFlag_reused_photo', 'photoFlag_location_mismatch',
+    'photoFlag_ai_or_edited_marker', 'photoFlag_c2pa_ai_claim', 'reusedFromLabel',
+  ] as const;
+  const photoCheckLabels = Object.fromEntries(photoCheckLabelKeys.map((k) => [k, t(k)])) as PhotoCheckLabels;
 
   const timeLeft =
     c.status !== 'rejected' && c.status !== 'closed' ? formatTimeLeft(c.time_left_seconds, c.overdue, t as never) : null;
@@ -91,7 +106,7 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
   const ruleLabels = Object.fromEntries(RULE_LABEL_KEYS.map((k) => [k, t(k)])) as RulesPanelLabels;
 
   const backHref =
-    c.status === 'inspected'
+    c.status === 'inspected' || c.status === 'completion_review'
       ? '/field-officer?tab=submitted'
       : c.status === 'approved'
         ? '/field-officer?tab=approved'
@@ -195,13 +210,14 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
             <section className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <h2 className="font-semibold">{t('uploadedInspectionPhotos')}</h2>
               <div className="grid gap-3 sm:grid-cols-3">
-                {c.inspection_photos.map((p) => (
-                  <div key={p} className="space-y-1 rounded-md border border-slate-200 p-2">
+                {c.inspection_photo_checks.map((p) => (
+                  <div key={p.id} className="space-y-2 rounded-md border border-slate-200 p-2">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={`/photos/${p}`} alt={t('inspectionPhotos')} className="h-36 w-full rounded object-cover" />
+                    <img src={`/photos/${p.id}`} alt={t('inspectionPhotos')} className="h-36 w-full rounded object-cover" />
+                    <PhotoAuthenticityMeta photo={p} labels={photoCheckLabels} />
                     <form action={removePhoto}>
                       <input type="hidden" name="caseId" value={c.id} />
-                      <input type="hidden" name="photoId" value={p} />
+                      <input type="hidden" name="photoId" value={p.id} />
                       <button className="min-h-9 w-full rounded border border-red-300 text-sm text-red-700">{t('deletePhoto')}</button>
                     </form>
                   </div>
@@ -274,11 +290,14 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
                 <p className="whitespace-pre-line text-sm">{c.inspection.report}</p>
               </div>
             )}
-            {c.inspection_photos.length > 0 && (
+            {c.inspection_photo_checks.length > 0 && (
               <div className="grid gap-3 sm:grid-cols-3">
-                {c.inspection_photos.map((p) => (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img key={p} src={`/photos/${p}`} alt={t('inspectionPhotos')} className="h-40 w-full rounded-md object-cover" />
+                {c.inspection_photo_checks.map((p) => (
+                  <div key={p.id} className="space-y-2 rounded-md border border-slate-200 p-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={`/photos/${p.id}`} alt={t('inspectionPhotos')} className="h-40 w-full rounded object-cover" />
+                    <PhotoAuthenticityMeta photo={p} labels={photoCheckLabels} />
+                  </div>
                 ))}
               </div>
             )}
@@ -310,6 +329,49 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
         </section>
       )}
 
+      {c.status === 'approved' && c.completion_return_reason && (
+        <section role="status" className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950">
+          <p className="font-semibold">{t('completionReturnedByWard')}</p>
+          <p className="mt-1 text-sm">{c.completion_return_reason}</p>
+        </section>
+      )}
+
+      {c.status === 'approved' && c.completions.length > 0 && (
+        <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <h2 className="text-lg font-bold">{t('previousCompletionAttempts')}</h2>
+          {c.completions.map((comp) => (
+            <div key={comp.id} className="space-y-2 rounded-lg border border-slate-200 p-3 text-sm">
+              <p className="text-slate-600">
+                {t('submittedAt')}: {time.format(comp.submitted_at)}
+                {comp.ward_decision && ` · ${t(`decision_${comp.ward_decision}` as never)}`}
+              </p>
+              {comp.ward_reason && (
+                <p className="text-amber-900">
+                  {t('decisionReason')}: {comp.ward_reason}
+                </p>
+              )}
+              {comp.ai_improvement && (
+                <p>
+                  {t('aiImprovementLabel')}: <strong>{t(`aiVerdict_${comp.ai_improvement}` as never)}</strong>
+                  {comp.ai_improvement_note ? ` — ${comp.ai_improvement_note}` : ''}
+                </p>
+              )}
+              {comp.photos.length > 0 && (
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {comp.photos.map((p) => (
+                    <div key={p.id} className="space-y-2 rounded-md border border-slate-200 p-2">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={`/photos/${p.id}`} alt={t('completionPhotosLabel')} className="h-36 w-full rounded object-cover" />
+                      <PhotoAuthenticityMeta photo={p} labels={photoCheckLabels} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+
       {c.status === 'approved' && (
         <CompletionForm
           caseId={c.id}
@@ -325,12 +387,25 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
         />
       )}
 
-      {c.status === 'closed' && (c.completion || c.completion_photos.length > 0) && (
+      {(c.status === 'completion_review' || c.status === 'closed') && (c.completion || c.completion_photos.length > 0) && (
         <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <h2 className="text-lg font-bold">{t('completionDetailsHeading')}</h2>
+          <h2 className="text-lg font-bold">
+            {c.status === 'completion_review' ? t('completionPendingReviewHeading') : t('completionDetailsHeading')}
+          </h2>
+          {c.status === 'completion_review' && (
+            <p role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+              {t('completionAwaitingWardReview')}
+            </p>
+          )}
           {(c.closed_at || c.completion?.submitted_at) && (
             <p className="text-sm text-slate-600">
-              {t('closedAt')}: {time.format(c.closed_at ?? c.completion!.submitted_at)}
+              {c.status === 'closed' ? t('closedAt') : t('submittedAt')}: {time.format(c.closed_at ?? c.completion!.submitted_at)}
+            </p>
+          )}
+          {c.completion?.ai_improvement && (
+            <p className="text-sm">
+              {t('aiImprovementLabel')}: <strong>{t(`aiVerdict_${c.completion.ai_improvement}` as never)}</strong>
+              {c.completion.ai_improvement_note ? ` — ${c.completion.ai_improvement_note}` : ''}
             </p>
           )}
           {c.completion?.note && (
@@ -339,11 +414,14 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
               <p className="whitespace-pre-line text-sm">{c.completion.note}</p>
             </div>
           )}
-          {c.completion_photos.length > 0 && (
+          {c.completion && c.completion.photos.length > 0 && (
             <div className="grid gap-3 sm:grid-cols-3">
-              {c.completion_photos.map((p) => (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img key={p} src={`/photos/${p}`} alt={t('completionPhotosLabel')} className="h-40 w-full rounded-md object-cover" />
+              {c.completion.photos.map((p) => (
+                <div key={p.id} className="space-y-2 rounded-md border border-slate-200 p-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={`/photos/${p.id}`} alt={t('completionPhotosLabel')} className="h-40 w-full rounded object-cover" />
+                  <PhotoAuthenticityMeta photo={p} labels={photoCheckLabels} />
+                </div>
               ))}
             </div>
           )}

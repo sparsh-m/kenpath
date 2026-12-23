@@ -3,6 +3,7 @@
 import { useActionState } from 'react';
 import { button, errorBox, field } from '../../ui';
 import { complete, type CompletionFormState } from '../actions';
+import { CameraCapture, type CameraCaptureLabels } from './camera-capture';
 
 type Labels = Record<
   | 'completionHeading'
@@ -17,7 +18,8 @@ type Labels = Record<
   | 'needCompletionPhoto'
   | 'tooManyPhotos',
   string
->;
+> &
+  Omit<CameraCaptureLabels, 'inputLabel'>;
 
 export function CompletionForm({
   caseId,
@@ -50,18 +52,22 @@ export function CompletionForm({
         </p>
       )}
 
-      <label className="block">
-        {labels.completionPhotosInput}
-        <input
-          name="photos"
-          type="file"
-          accept="image/jpeg,image/png"
-          capture="environment"
-          multiple
-          required
-          className={`${field} py-2`}
-        />
-      </label>
+      <CameraCapture
+        maxPhotos={3}
+        required
+        labels={{
+          inputLabel: labels.completionPhotosInput,
+          openCamera: labels.openCamera,
+          captureFrame: labels.captureFrame,
+          closeCamera: labels.closeCamera,
+          cameraUnavailable: labels.cameraUnavailable,
+          gpsReady: labels.gpsReady,
+          gpsUnavailable: labels.gpsUnavailable,
+          cameraCapturedTag: labels.cameraCapturedTag,
+          fileFallbackTag: labels.fileFallbackTag,
+          removeSelectedPhoto: labels.removeSelectedPhoto,
+        }}
+      />
 
       <label className="block">
         {labels.completionNoteOptional}
@@ -73,7 +79,7 @@ export function CompletionForm({
       </p>
 
       <button type="submit" disabled={pending} className={`${button} w-full`}>
-        {labels.submitCompletion}
+        {pending ? '…' : labels.submitCompletion}
       </button>
     </form>
   );
