@@ -51,7 +51,13 @@ At `/report`, a citizen signs in with a mobile number, adds 1 to 3 photos and an
 
 Sign in as `CO001`. Complaints in the officer's wards appear as cards, most urgent first. Slide through them, open one, then assign it to a Field Officer, put it on hold, flag it for the Ward Officer, or log an emergency referral to `1916` or emergency services. The Complaint Officer cannot close a case. Complaints from walk-ins and callers are registered at `/complaint-officer/new`.
 
-- With `OPENROUTER_API_KEY` set, Marathi descriptions (Devanagari) are optionally translated to English before Jev while preserving the original Marathi text (`JEV_TRANSLATE_MARATHI`), Jev suggests a type, severity, and normal vs urgent half-deadline, OpenRouter text embeddings (`EMBEDDING_MODEL`) + PostGIS flag likely duplicates, and a multimodal chat call (`AI_FLAG_MODEL`) flags emergencies and non-BMC agencies. Every step works without AI: spatial+type duplicate detection still runs when OpenRouter is unset or fails, and queues combine Jev risk with DB-counted time left, spot repeats, and duplicates (with officer priority overrides and urgent half-deadline confirmation). The urgency shown on seeded complaints is invented and labelled "demo value".
+- With `OPENROUTER_API_KEY` set, Marathi descriptions (Devanagari) are optionally translated to English before Jev while preserving the original Marathi text (`JEV_TRANSLATE_MARATHI`), Jev suggests a type, severity, and normal vs urgent half-deadline, OpenRouter text embeddings (`EMBEDDING_MODEL`) + PostGIS flag likely duplicates, a multimodal chat call (`AI_FLAG_MODEL`) flags emergencies and non-BMC agencies, and rule matching (`pgvector` over lazily embedded catalogue rules + type mapping -> Jev `/decisions` selection) suggests applicable civic rules/policies (`X12`, `AI17`, `AI18`). Officers can accept, remove, or manually attach verbatim rules from the 41-provision catalogue (even when AI is off), with unchecked-provision warnings and an explicit "not a finding of guilt" notice. Every step works without AI: spatial+type duplicate detection still runs when OpenRouter is unset or fails, and queues combine Jev risk with DB-counted time left, spot repeats, and duplicates (with officer priority overrides and urgent half-deadline confirmation). The urgency shown on seeded complaints is invented and labelled "demo value".
+
+To pre-warm rule embeddings from the CLI instead of waiting for lazy intake backfill:
+
+```sh
+docker compose exec web node scripts/embed-rules.mjs
+```
 
 ## Field inspection & completion
 

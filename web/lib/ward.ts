@@ -110,6 +110,7 @@ export type WardCaseDetail = Omit<WardCaseSummary, 'decided_at' | 'decision' | '
   open_review: WardReviewRecord | null;
   reviews: WardReviewRecord[];
   duplicate_candidates: DuplicateCandidate[];
+  rule_match_status: string;
 };
 
 /** Ward Officer queues, scoped to `wards` (W1, W2, K3). */
@@ -204,6 +205,7 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
            c.emergency_referred_at, c.emergency_service, c.emergency_note,
            coalesce(c.caller_phone, u.whatsapp_number) AS phone, c.caller_name,
            coalesce(c.checklist, '{}') AS checklist,
+           c.rule_match_status::text AS rule_match_status,
            ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
       FROM complaints c
       CROSS JOIN LATERAL (

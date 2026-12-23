@@ -10,7 +10,10 @@ export type AuditAction =
   | 'case_closed'
   | 'case_overdue'
   | 'emergency_referred'
-  | 'priority_overridden';
+  | 'priority_overridden'
+  | 'rule_accepted'
+  | 'rule_removed'
+  | 'rule_attached';
 
 export type AuditEntry = {
   actor: { id: string | null; staffId: string } | 'server' | null;

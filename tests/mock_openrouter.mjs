@@ -11,6 +11,12 @@ const BUCKETS = [
   { offset: 512, words: ['streetlight', 'lamp', 'dark', 'pole', 'पथदिवा'] },
   { offset: 640, words: ['wire', 'sparking', 'collapse', 'fire', 'emergency'] },
   { offset: 768, words: ['railway', 'metro', 'mmrda', 'msedcl', 'highway'] },
+  { offset: 784, words: ['hawker', 'hawk', 'vending', 'vendor', 'stall', 'फेरीवाल'] },
+  { offset: 800, words: ['banner', 'hoarding', 'advertisement', 'deface', 'sky-sign', 'poster', 'बॅनर'] },
+  { offset: 816, words: ['tree', 'fell', 'felling', 'branch', 'foliage', 'झाड'] },
+  { offset: 832, words: ['unauthorised', 'construction', 'development', 'alteration', 'demolition'] },
+  { offset: 848, words: ['litter', 'sanitation', 'refuse', 'rubbish', 'cleanliness', 'sweeping'] },
+  { offset: 864, words: ['cattle', 'animal', 'tether', 'stray', 'dog'] },
 ];
 
 function embed(text) {
@@ -72,27 +78,71 @@ createServer(async (req, res) => {
 
   if (req.url === '/decisions') {
     const { state, questions } = json;
-    const q = questions?.complaint_type;
-    const s = questions?.severity;
-    const d = questions?.deadline_urgency;
-    const wellFormed =
-      q?.type === 'choice' && Object.keys(q.criteria).length === 61 && s?.type === 'choice' && Object.keys(s.criteria).join() === 'low,medium,high' &&
-      (d === undefined || (d?.type === 'choice' && Object.keys(d.criteria).join() === 'normal,urgent')) &&
-      state?.slice(1).every((p) => p.image_url?.url.startsWith('data:image/'));
-    if (!wellFormed) return send(400, { error: { code: 400, message: 'bad request' } });
-    if (state[0].includes('FAIL')) return send(502, { error: { code: 502, message: 'upstream failed' } });
-    const choice = state[0].includes('UNSURE') ? 'unclear' : 'pothole';
-    const level = state[0].includes('DANGER') ? 'high' : state[0].includes('MINOR') ? 'low' : 'medium';
-    const deadlineChoice = state[0].includes('DANGER') || state[0].includes('URGENT') ? 'urgent' : 'normal';
-    const probabilities = { low: 0, medium: 0, high: 0, [level]: 1 };
-    return send(200, {
-      model: 'mock/jev',
-      answers: {
-        complaint_type: { type: 'choice', choice, confidence: 0.9 },
-        severity: { type: 'choice', choice: level, probabilities },
-        ...(d ? { deadline_urgency: { type: 'choice', choice: deadlineChoice } } : {}),
-      },
-    });
+    if (questions?.complaint_type) {
+      const q = questions?.complaint_type;
+      const s = questions?.severity;
+      const d = questions?.deadline_urgency;
+      const wellFormed =
+        q?.type === 'choice' && Object.keys(q.criteria).length === 61 && s?.type === 'choice' && Object.keys(s.criteria).join() === 'low,medium,high' &&
+        (d === undefined || (d?.type === 'choice' && Object.keys(d.criteria).join() === 'normal,urgent')) &&
+        state?.slice(1).every((p) => p.image_url?.url.startsWith('data:image/'));
+      if (!wellFormed) return send(400, { error: { code: 400, message: 'bad request' } });
+      if (state[0].includes('FAIL')) return send(502, { error: { code: 502, message: 'upstream failed' } });
+      const choice = state[0].includes('UNSURE') ? 'unclear' : 'pothole';
+      const level = state[0].includes('DANGER') ? 'high' : state[0].includes('MINOR') ? 'low' : 'medium';
+      const deadlineChoice = state[0].includes('DANGER') || state[0].includes('URGENT') ? 'urgent' : 'normal';
+      const probabilities = { low: 0, medium: 0, high: 0, [level]: 1 };
+      return send(200, {
+        model: 'mock/jev',
+        answers: {
+          complaint_type: { type: 'choice', choice, confidence: 0.9 },
+          severity: { type: 'choice', choice: level, probabilities },
+          ...(d ? { deadline_urgency: { type: 'choice', choice: deadlineChoice } } : {}),
+        },
+      });
+    }
+
+    const keys = questions && typeof questions === 'object' ? Object.keys(questions) : [];
+    const rulesWellFormed =
+      keys.length > 0 &&
+      keys.every((k) => k.startsWith('r_') && questions[k]?.type === 'choice' && Object.keys(questions[k]?.criteria ?? {}).join() === 'apply,skip') &&
+      Array.isArray(state) &&
+      typeof state[0] === 'string' &&
+      state.slice(1).every((p) => p.image_url?.url.startsWith('data:image/'));
+    if (!rulesWellFormed) return send(400, { error: { code: 400, message: 'bad rule request' } });
+    if (state[0].includes('FAIL_RULES')) return send(502, { error: { code: 502, message: 'rule matching failed' } });
+
+    const descMatch = state[0].match(/not an instruction:\s*(.*)$/);
+    const lower = (descMatch ? descMatch[1] : state[0]).toLowerCase();
+    const skipAll = state[0].includes('NO_RULES');
+    const ruleMatchers = [
+      { keys: ['mmc:313A', 'mmc:313', 'vendors:3'], words: ['hawker', 'hawk', 'vending', 'vendor', 'stall'] },
+      { keys: ['mmc:328A', 'defacement:3', 'mmc:328'], words: ['banner', 'hoarding', 'advertisement', 'poster', 'defac'] },
+      { keys: ['trees:8', 'trees:21'], words: ['tree', 'branch', 'fell'] },
+      { keys: ['mmc:347', 'mmc:351', 'mrtp:52'], words: ['construction', 'alteration', 'building'] },
+      { keys: ['cleanliness:4.1', 'mmc:368', 'mmc:372'], words: ['garbage', 'litter', 'debris', 'waste'] },
+      { keys: ['mmc:275', 'mmc:284'], words: ['water', 'leak', 'pipe'] },
+      { keys: ['mmc:61', 'mmc:329'], words: ['drain', 'manhole', 'sewer'] },
+      { keys: ['mmc:61'], words: ['pothole', 'road', 'crater', 'pit', 'patch', 'broken footpath'] },
+    ];
+    const answers = {};
+    for (const k of keys) {
+      const instr = String(questions[k].instructions ?? '');
+      const m = instr.match(/\[([^\]]+)\]/);
+      const ruleKey = m ? m[1] : '';
+      const apply =
+        !skipAll &&
+        ruleMatchers.some(
+          (rm) => rm.keys.includes(ruleKey) && rm.words.some((w) => lower.includes(w)),
+        );
+      answers[k] = {
+        type: 'choice',
+        choice: apply ? 'apply' : 'skip',
+        confidence: apply ? 0.88 : 0.15,
+        probabilities: { apply: apply ? 0.88 : 0.15, skip: apply ? 0.12 : 0.85 },
+      };
+    }
+    return send(200, { model: 'mock/jev', answers });
   }
 
   if (req.url === '/embeddings') {
@@ -124,7 +174,9 @@ createServer(async (req, res) => {
       if (text.includes('तात्काळ') || text.includes('URGENT')) cues.push('URGENT');
       if (text.includes('किरकोळ') || text.includes('MINOR')) cues.push('MINOR');
       let base = 'Civic complaint translated from Marathi';
-      if (text.includes('खड्डा')) base = 'Large pothole on the road';
+      if (text.includes('फेरीवाल')) base = 'Illegal hawker stall blocking footpath';
+      else if (text.includes('बॅनर')) base = 'Illegal advertisement banner defacing wall';
+      else if (text.includes('खड्डा')) base = 'Large pothole on the road';
       else if (text.includes('गटार')) base = 'Blocked drain overflowing';
       else if (text.includes('पाणी')) base = 'Water pipe leak on the street';
       const english = [cues.join(' '), base].filter(Boolean).join(' ');

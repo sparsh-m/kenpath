@@ -75,6 +75,7 @@ export type CaseRow = {
   emergency_service: string | null;
   emergency_note: string | null;
   emergency_referred_by_label: string | null;
+  rule_match_status: string;
   duplicate_candidates: DuplicateCandidateInfo[];
   photos: string[];
 };
@@ -99,6 +100,7 @@ export async function listCases(wards: string[], tab: Tab) {
            c.ai_other_agency, c.ai_other_agency_name, c.ai_other_agency_reason,
            c.emergency_referred_at, c.emergency_service, c.emergency_note,
            CASE WHEN er.id IS NOT NULL THEN er.staff_id || ' · ' || er.name ELSE NULL END AS emergency_referred_by_label,
+           c.rule_match_status::text AS rule_match_status,
            ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
       FROM complaints c
       CROSS JOIN LATERAL (
@@ -187,17 +189,19 @@ type Locked = {
   created_at: Date;
   ai_emergency: boolean;
   ai_other_agency: boolean;
+  suggested_type: string | null;
   suggested_deadline_urgent: boolean | null;
 };
 
 /** Runs `change` on a case in the officer's wards, if it is in one of the `from` states. */
-function onCase(actor: Actor, caseId: string, from: readonly string[], change: (sql: Parameters<Parameters<typeof transaction>[0]>[0], c: Locked) => Promise<boolean>) {
-  if (!/^\d+$/.test(caseId)) return Promise.resolve(false);
+function onCase<T>(actor: Actor, caseId: string, from: readonly string[], change: (sql: Parameters<Parameters<typeof transaction>[0]>[0], c: Locked) => Promise<T>, fallback: T): Promise<T> {
+  if (!/^\d+$/.test(caseId)) return Promise.resolve(fallback);
   return transaction(async (sql) => {
     const [c] = await sql<Locked[]>`
-      SELECT tracking_number, status, ward::text AS ward, created_at, ai_emergency, ai_other_agency, suggested_deadline_urgent FROM complaints
+      SELECT tracking_number, status, ward::text AS ward, created_at, ai_emergency, ai_other_agency,
+             suggested_type::text AS suggested_type, suggested_deadline_urgent FROM complaints
        WHERE id = ${caseId} AND ward::text = ANY(${actor.wards.map((w) => w.code)}) FOR UPDATE`;
-    return c && from.includes(c.status) ? change(sql, c) : false;
+    return c && from.includes(c.status) ? change(sql, c) : fallback;
   });
 }
 
@@ -213,7 +217,7 @@ export function assignCase(actor: Actor, caseId: string, a: Assignment, address:
       SELECT u.staff_id FROM users u JOIN user_wards w ON w.user_id = u.id
        WHERE u.id::text = ${a.officerId} AND u.role = 'field_officer' AND u.active
          AND u.department::text = ${a.department} AND w.ward = ${c.ward}::ward_code`;
-    if (!type || !officer || !(SEVERITIES as readonly string[]).includes(a.severity)) return false;
+    if (!type || !officer || !(SEVERITIES as readonly string[]).includes(a.severity)) return { ok: false, typeChanged: false };
 
     const deadlineUrgent = Boolean(a.deadlineUrgent);
     const effectiveHours = deadlineUrgent ? Math.max(1, Math.floor(type.deadline_hours / 2)) : type.deadline_hours;
@@ -242,8 +246,8 @@ export function assignCase(actor: Actor, caseId: string, a: Assignment, address:
         ...(c.suggested_deadline_urgent !== null && { suggested_deadline_urgent: c.suggested_deadline_urgent }),
       },
     });
-    return true;
-  });
+    return { ok: true, typeChanged: a.type !== c.suggested_type };
+  }, { ok: false, typeChanged: false });
 }
 
 export function holdCase(actor: Actor, caseId: string, reason: string, address: string) {
@@ -251,7 +255,7 @@ export function holdCase(actor: Actor, caseId: string, reason: string, address: 
     await sql`UPDATE complaints SET status = 'on_hold', hold_reason = ${reason} WHERE id = ${caseId}`;
     await record(sql, { actor, action: 'case_held', target: c.tracking_number, new: { reason }, address });
     return true;
-  });
+  }, false);
 }
 
 export function resumeCase(actor: Actor, caseId: string, address: string) {
@@ -259,7 +263,7 @@ export function resumeCase(actor: Actor, caseId: string, address: string) {
     await sql`UPDATE complaints SET status = 'filed' WHERE id = ${caseId}`;
     await record(sql, { actor, action: 'case_resumed', target: c.tracking_number, address });
     return true;
-  });
+  }, false);
 }
 
 /** The officer cannot close a case. Flagging hands it to the Ward Officer. */
@@ -283,7 +287,7 @@ export function flagCase(actor: Actor, caseId: string, reason: string, note: str
       address,
     });
     return true;
-  });
+  }, false);
 }
 
 /** Logs an emergency referral to 1916 or emergency services without closing or changing case status (K3, D54). */
@@ -305,5 +309,5 @@ export function referEmergency(actor: Actor, caseId: string, service: string, no
       address,
     });
     return true;
-  });
+  }, false);
 }

@@ -5,6 +5,7 @@ import { analyzeFlags } from '@/lib/flags';
 import { suggestType } from '@/lib/jev';
 import { containsDevanagari, hasOpenRouterKey, translateToEnglish } from '@/lib/openrouter';
 import { MAX_PHOTO_BYTES, MAX_PHOTOS, type Photo, readPhotoDataUrl, removePhotoFiles, toPhoto, writePhotos } from '@/lib/photos';
+import { matchComplaintRules } from '@/lib/rules';
 
 export { MAX_PHOTO_BYTES, MAX_PHOTOS, toPhoto, type Photo };
 const DAILY_LIMIT = 10;
@@ -45,13 +46,13 @@ export async function fileComplaint(c: NewComplaint) {
         if (today >= DAILY_LIMIT) return null;
       }
 
+      const aiInit = process.env.OPENROUTER_API_KEY ? 'pending' : 'off';
       const [row] = await sql<{ id: string; tracking_number: string }[]>`
         INSERT INTO complaints (tracking_number, citizen_id, description, location, accuracy_m, ward, suggestion, ai_flag_status,
-                                source, registered_by, caller_name, caller_phone)
+                                rule_match_status, source, registered_by, caller_name, caller_phone)
         VALUES ('WP-' || to_char(now(), 'YYYY') || '-' || lpad(nextval('tracking_numbers')::text, 6, '0'),
                 ${citizenId}, ${c.description}, ST_SetSRID(ST_Point(${c.lng}, ${c.lat}), 4326),
-                ${c.accuracy}, ${c.ward}::ward_code, ${process.env.OPENROUTER_API_KEY ? 'pending' : 'off'},
-                ${process.env.OPENROUTER_API_KEY ? 'pending' : 'off'},
+                ${c.accuracy}, ${c.ward}::ward_code, ${aiInit}, ${aiInit}, ${aiInit},
                 ${officer?.source ?? 'online'}, ${officer?.officer.id ?? null}, ${officer?.callerName ?? null},
                 ${officer?.callerPhone ?? null})
         RETURNING id, tracking_number`;
@@ -133,8 +134,9 @@ export async function addSuggestion(complaintId: string) {
   }
 }
 
-/** Runs intake AI suggestions and duplicate/emergency/agency flag analysis (AI2, AI3, AI4). */
+/** Runs intake AI suggestions, duplicate/emergency/agency flags, and rule matching (AI2-AI4, AI17-AI18). */
 export async function processComplaintIntake(complaintId: string) {
   await addSuggestion(complaintId);
   await analyzeFlags(complaintId);
+  await matchComplaintRules(complaintId);
 }

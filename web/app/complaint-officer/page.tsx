@@ -6,6 +6,7 @@ import { formatTimeLeft } from '@/lib/deadlines';
 import { formatCaseHistory, getCaseHistoryRows } from '@/lib/history';
 import { getI18n } from '@/lib/i18n';
 import { formatPriorityBadge } from '@/lib/priority';
+import { getComplaintRules, listCatalogueRules, RULE_LABEL_KEYS } from '@/lib/rules';
 import { button } from '../ui';
 import { Deck, type Card } from './deck';
 
@@ -27,9 +28,11 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
     sql<{ code: string; name: string }[]>`SELECT code, name FROM wards`,
   ]);
   const departments = allDepartments.filter((d) => !d.outside_agency);
-  const [officers, historyByTarget] = await Promise.all([
+  const [officers, historyByTarget, rulesByCase, catalogueRules] = await Promise.all([
     tab === 'queue' && rows.length ? officersFor(rows.map((r) => r.id)) : Promise.resolve({} as Awaited<ReturnType<typeof officersFor>>),
     rows.length ? getCaseHistoryRows(rows.map((r) => r.tracking_number)) : Promise.resolve({} as Awaited<ReturnType<typeof getCaseHistoryRows>>),
+    rows.length ? getComplaintRules(rows.map((r) => r.id)) : Promise.resolve({} as Awaited<ReturnType<typeof getComplaintRules>>),
+    listCatalogueRules(),
   ]);
 
   const typeName = new Map(types.map((x) => [x.code, name('complaint_types', x.code, x.name)]));
@@ -60,6 +63,10 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
       priorityOverride: r.priority_override,
       priorityOverrideReason: r.priority_override_reason,
       canOverridePriority: tab === 'queue' || tab === 'held',
+      rules: rulesByCase[r.id] ?? [],
+      ruleMatchStatus: r.rule_match_status,
+      effectiveType: r.type ?? r.suggested_type,
+      canEditRules: tab === 'queue' || tab === 'held',
       source: t(r.source),
       description: r.description,
       descriptionEn: r.description_en && r.description_en !== r.description ? r.description_en : null,
@@ -132,14 +139,17 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
 
   const options = <K extends Parameters<typeof t>[0]>(keys: readonly K[]) => keys.map((k) => ({ value: k, label: t(k) }));
   const emergencyOptions = EMERGENCY_SERVICES.map((code) => ({ value: code, label: t(`emergency_${code}` as never) }));
-  const labelKeys = ['previous', 'next', 'details', 'photo', 'noPhoto', 'mapFailed', 'type', 'chooseType', 'department', 'severity',
-    'fieldOfficer', 'noOfficer', 'assign', 'holdCase', 'holdReason', 'resume', 'flagCase', 'flagReason', 'flagNote', 'caseInvalid',
+  const labelKeys = [
+    'previous', 'next', 'details', 'photo', 'noPhoto', 'mapFailed', 'type', 'chooseType', 'department', 'severity',
+    'fieldOfficer', 'noOfficer', 'assign', 'holdCase', 'holdReason', 'resume', 'flagCase', 'flagReason', 'flagNote',
     'reasonNeeded', 'caseHistory', 'overdue', 'aiEmergencyBadge', 'aiOtherAgencyBadge', 'aiEmergencyHeading', 'aiOtherAgencyHeading',
     'aiDuplicatesHeading', 'prefillFlag', 'emergencyReferralHeading', 'emergencyService', 'emergencyNote', 'referEmergencyAction',
     'priorityFactsHeading', 'repeatSpotCount', 'duplicateReportsCount', 'priorityOverrideHeading', 'priorityOverrideSelect',
     'priorityUseCalculated', 'priorityReason', 'priorityUpdateAction', 'priorityUpdated', 'low', 'medium', 'high',
     'urgentHalfDeadlineLabel', 'urgentDeadlinePreview', 'aiSuggestedUrgentDeadline', 'aiSuggestedNormalDeadline',
-    'translatedDescriptionHeading'] as const;
+    'translatedDescriptionHeading', 'rulesCountBadge',
+    ...RULE_LABEL_KEYS,
+  ] as const;
 
   return (
     <>
@@ -176,6 +186,7 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
         <Deck
           key={tab}
           cards={cards}
+          catalogue={catalogueRules}
           labels={Object.fromEntries(labelKeys.map((k) => [k, t(k)])) as Record<(typeof labelKeys)[number], string>}
           lists={{
             types: types.map((x) => ({ value: x.code, label: typeName.get(x.code)! })),

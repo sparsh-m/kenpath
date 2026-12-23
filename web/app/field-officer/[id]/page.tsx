@@ -7,12 +7,14 @@ import { formatCaseHistory, getCaseHistoryRows } from '@/lib/history';
 import { getI18n } from '@/lib/i18n';
 import { getFieldCase } from '@/lib/inspections';
 import { formatPriorityBadge } from '@/lib/priority';
+import { getComplaintRules, listCatalogueRules, RULE_LABEL_KEYS } from '@/lib/rules';
 import { CaseHistory } from '../../case-history';
 import { PointMap } from '../../complaint-officer/point-map';
 import { PriorityFacts, PriorityOverrideForm, type PriorityPanelLabels } from '../../priority-panel';
+import { RulesPanel, type RulesPanelLabels } from '../../rules-panel';
 import { CompletionForm } from './completion-form';
 import { InspectionForm, ReturnForm } from './inspection-form';
-import { overridePriority, removePhoto } from '../actions';
+import { manageRule, overridePriority, removePhoto } from '../actions';
 
 export default async function FieldCasePage({ params }: { params: Promise<{ id: string }> }) {
   const staff = await requireRole('field_officer');
@@ -23,11 +25,13 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
 
   const { t, name, checklistItem, lang } = await getI18n();
   const sql = db();
-  const [types, departments, wardRows, historyByTarget] = await Promise.all([
+  const [types, departments, wardRows, historyByTarget, rulesByCase, catalogueRules] = await Promise.all([
     sql<{ code: string; name: string }[]>`SELECT code, name FROM complaint_types`,
     sql<{ code: string; name: string }[]>`SELECT code, name FROM departments`,
     sql<{ code: string; name: string }[]>`SELECT code, name FROM wards`,
     getCaseHistoryRows([c.tracking_number]),
+    getComplaintRules([c.id]),
+    listCatalogueRules(),
   ]);
 
   const typeMap = new Map(types.map((x) => [x.code, name('complaint_types', x.code, x.name)]));
@@ -76,6 +80,7 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
     'priorityUpdated', 'caseInvalid', 'low', 'medium', 'high',
   ] as const;
   const priorityLabels = Object.fromEntries(priorityLabelKeys.map((k) => [k, t(k)])) as PriorityPanelLabels;
+  const ruleLabels = Object.fromEntries(RULE_LABEL_KEYS.map((k) => [k, t(k)])) as RulesPanelLabels;
 
   const backHref =
     c.status === 'inspected'
@@ -331,6 +336,19 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
           )}
         </section>
       )}
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <RulesPanel
+          caseId={c.id}
+          rules={rulesByCase[c.id] ?? []}
+          catalogue={catalogueRules}
+          effectiveType={c.type}
+          ruleMatchStatus={c.rule_match_status}
+          canEdit={c.status === 'assigned' || c.status === 'approved'}
+          action={manageRule}
+          labels={ruleLabels}
+        />
+      </section>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <CaseHistory items={historyItems} heading={t('caseHistory')} />

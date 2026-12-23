@@ -2,10 +2,12 @@
 
 import { useActionState, useRef, useState } from 'react';
 import type { HistoryItem } from '@/lib/history';
+import type { CatalogueRuleOption, ComplaintRuleItem } from '@/lib/rules';
 import { CaseHistory } from '../case-history';
 import { PriorityFacts, PriorityOverrideForm, type PriorityPanelLabels } from '../priority-panel';
+import { RulesPanel, type RulesPanelLabels } from '../rules-panel';
 import { button, errorBox, field, plainButton } from '../ui';
-import { assign, flag, hold, overridePriority, referEmergency, resume, type CaseState } from './actions';
+import { assign, flag, hold, manageRule, overridePriority, referEmergency, resume, type CaseState } from './actions';
 import { PointMap } from './point-map';
 
 type Option = { value: string; label: string };
@@ -28,6 +30,10 @@ export type Card = {
   priorityOverride: 'low' | 'medium' | 'high' | null;
   priorityOverrideReason: string | null;
   canOverridePriority: boolean;
+  rules: ComplaintRuleItem[];
+  ruleMatchStatus: string;
+  effectiveType: string | null;
+  canEditRules: boolean;
   source: string;
   description: string | null;
   descriptionEn: string | null;
@@ -61,6 +67,7 @@ export type Card = {
 };
 
 export type DeckLabels = PriorityPanelLabels &
+  RulesPanelLabels &
   Record<
     | 'previous' | 'next' | 'details' | 'photo' | 'noPhoto' | 'mapFailed' | 'type' | 'chooseType' | 'department' | 'severity'
     | 'fieldOfficer' | 'noOfficer' | 'assign' | 'holdCase' | 'holdReason' | 'resume' | 'flagCase' | 'flagReason' | 'flagNote'
@@ -68,7 +75,7 @@ export type DeckLabels = PriorityPanelLabels &
     | 'aiEmergencyBadge' | 'aiOtherAgencyBadge' | 'aiEmergencyHeading' | 'aiOtherAgencyHeading'
     | 'aiDuplicatesHeading' | 'prefillFlag' | 'emergencyReferralHeading' | 'emergencyService' | 'emergencyNote' | 'referEmergencyAction'
     | 'urgentHalfDeadlineLabel' | 'urgentDeadlinePreview' | 'aiSuggestedUrgentDeadline' | 'aiSuggestedNormalDeadline'
-    | 'translatedDescriptionHeading',
+    | 'translatedDescriptionHeading' | 'rulesCountBadge',
     string
   >;
 
@@ -77,7 +84,17 @@ type Lists = { types: Option[]; departments: Option[]; severities: Option[]; rea
 const URGENCY_STYLE = { high: 'bg-red-100 text-red-800', medium: 'bg-amber-100 text-amber-800', low: 'bg-slate-100 text-slate-700' };
 
 /** One card for each case, side by side. Swiping only moves between them; acting takes a button. */
-export function Deck({ cards, labels, lists }: { cards: Card[]; labels: DeckLabels; lists: Lists }) {
+export function Deck({
+  cards,
+  catalogue,
+  labels,
+  lists,
+}: {
+  cards: Card[];
+  catalogue: CatalogueRuleOption[];
+  labels: DeckLabels;
+  lists: Lists;
+}) {
   const track = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
   const go = (to: number) => {
@@ -108,14 +125,24 @@ export function Deck({ cards, labels, lists }: { cards: Card[]; labels: DeckLabe
         className="mt-3 flex snap-x snap-mandatory items-start gap-3 overflow-x-auto pb-4"
       >
         {cards.map((card) => (
-          <CaseCard key={card.id} card={card} labels={labels} lists={lists} />
+          <CaseCard key={card.id} card={card} catalogue={catalogue} labels={labels} lists={lists} />
         ))}
       </div>
     </div>
   );
 }
 
-function CaseCard({ card, labels, lists }: { card: Card; labels: DeckLabels; lists: Lists }) {
+function CaseCard({
+  card,
+  catalogue,
+  labels,
+  lists,
+}: {
+  card: Card;
+  catalogue: CatalogueRuleOption[];
+  labels: DeckLabels;
+  lists: Lists;
+}) {
   const [open, setOpen] = useState(false);
   const [flagReason, setFlagReason] = useState('spam');
   const [flagNote, setFlagNote] = useState('');
@@ -159,6 +186,11 @@ function CaseCard({ card, labels, lists }: { card: Card; labels: DeckLabels; lis
           {card.emergencyReferral && (
             <span className="rounded-full bg-teal-100 px-2.5 py-0.5 font-semibold text-teal-900">
               {card.emergencyReferral.badge}
+            </span>
+          )}
+          {card.rules.length > 0 && (
+            <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 font-semibold text-indigo-900">
+              {labels.rulesCountBadge.replace('{n}', String(card.rules.length))}
             </span>
           )}
         </div>
@@ -293,6 +325,16 @@ function CaseCard({ card, labels, lists }: { card: Card; labels: DeckLabels; lis
               labels={labels}
             />
           )}
+          <RulesPanel
+            caseId={card.id}
+            rules={card.rules}
+            catalogue={catalogue}
+            effectiveType={card.effectiveType}
+            ruleMatchStatus={card.ruleMatchStatus}
+            canEdit={card.canEditRules}
+            action={manageRule}
+            labels={labels}
+          />
           <CaseHistory items={card.history} heading={labels.caseHistory} />
         </div>
       </details>

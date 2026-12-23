@@ -6,11 +6,13 @@ import { formatTimeLeft } from '@/lib/deadlines';
 import { formatCaseHistory, getCaseHistoryRows } from '@/lib/history';
 import { getI18n } from '@/lib/i18n';
 import { formatPriorityBadge } from '@/lib/priority';
+import { getComplaintRules, listCatalogueRules, RULE_LABEL_KEYS } from '@/lib/rules';
 import { getWardCase } from '@/lib/ward';
 import { CaseHistory } from '../../case-history';
 import { PointMap } from '../../complaint-officer/point-map';
 import { PriorityFacts, PriorityOverrideForm, type PriorityPanelLabels } from '../../priority-panel';
-import { overridePriority } from '../actions';
+import { RulesPanel, type RulesPanelLabels } from '../../rules-panel';
+import { manageRule, overridePriority } from '../actions';
 import { FlaggedDecisionForms, InspectedDecisionForms } from './decision-form';
 
 export default async function WardCasePage({ params }: { params: Promise<{ id: string }> }) {
@@ -22,11 +24,13 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
 
   const { t, name, checklistItem, lang } = await getI18n();
   const sql = db();
-  const [types, departments, wardRows, historyByTarget] = await Promise.all([
+  const [types, departments, wardRows, historyByTarget, rulesByCase, catalogueRules] = await Promise.all([
     sql<{ code: string; name: string }[]>`SELECT code, name FROM complaint_types`,
     sql<{ code: string; name: string }[]>`SELECT code, name FROM departments`,
     sql<{ code: string; name: string }[]>`SELECT code, name FROM wards`,
     getCaseHistoryRows([c.tracking_number]),
+    getComplaintRules([c.id]),
+    listCatalogueRules(),
   ]);
 
   const typeMap = new Map(types.map((x) => [x.code, name('complaint_types', x.code, x.name)]));
@@ -54,6 +58,7 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
     'priorityUpdated', 'caseInvalid', 'low', 'medium', 'high',
   ] as const;
   const priorityLabels = Object.fromEntries(priorityLabelKeys.map((k) => [k, t(k)])) as PriorityPanelLabels;
+  const ruleLabels = Object.fromEntries(RULE_LABEL_KEYS.map((k) => [k, t(k)])) as RulesPanelLabels;
 
   const title = c.type
     ? (typeMap.get(c.type) ?? c.type)
@@ -354,6 +359,19 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
           </p>
         </section>
       )}
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <RulesPanel
+          caseId={c.id}
+          rules={rulesByCase[c.id] ?? []}
+          catalogue={catalogueRules}
+          effectiveType={c.type ?? c.suggested_type}
+          ruleMatchStatus={c.rule_match_status}
+          canEdit={c.status === 'inspected' || c.status === 'flagged'}
+          action={manageRule}
+          labels={ruleLabels}
+        />
+      </section>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <CaseHistory items={historyItems} heading={t('caseHistory')} />

@@ -8,6 +8,7 @@ import { clientAddress, requireRole } from '@/lib/auth/staff';
 import * as cases from '@/lib/cases';
 import { fileComplaint, MAX_PHOTOS, processComplaintIntake, toPhoto, wardAt } from '@/lib/complaints';
 import { overrideCasePriority, type PriorityFormState } from '@/lib/priority';
+import { handleRuleFormAction, matchComplaintRules, type RuleFormState } from '@/lib/rules';
 
 export type CaseState = { error?: 'caseInvalid' | 'reasonNeeded' };
 
@@ -20,6 +21,7 @@ async function done(ok: boolean): Promise<CaseState> {
 
 export async function assign(_: CaseState, form: FormData): Promise<CaseState> {
   const staff = await requireRole('complaint_officer');
+  const caseId = text(form, 'id');
   const assignment = {
     type: text(form, 'type'),
     department: text(form, 'department'),
@@ -27,7 +29,21 @@ export async function assign(_: CaseState, form: FormData): Promise<CaseState> {
     officerId: text(form, 'officer'),
     deadlineUrgent: form.get('deadlineUrgent') === '1' || form.get('deadlineUrgent') === 'on',
   };
-  return done(await cases.assignCase(staff, text(form, 'id'), assignment, await clientAddress()));
+  const res = await cases.assignCase(staff, caseId, assignment, await clientAddress());
+  if (res.ok && res.typeChanged) {
+    after(() => matchComplaintRules(caseId));
+  }
+  return done(res.ok);
+}
+
+export async function manageRule(_: RuleFormState, form: FormData): Promise<RuleFormState> {
+  const staff = await requireRole('complaint_officer');
+  const caseId = text(form, 'id');
+  const res = await handleRuleFormAction(staff, form, await clientAddress());
+  revalidatePath('/complaint-officer');
+  revalidatePath(`/field-officer/${caseId}`);
+  revalidatePath(`/ward-officer/${caseId}`);
+  return res;
 }
 
 export async function overridePriority(_: PriorityFormState, form: FormData): Promise<PriorityFormState> {

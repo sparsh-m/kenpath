@@ -7,6 +7,7 @@ import { completeCase, type CompletionError } from '@/lib/completions';
 import { deleteDraftPhoto, returnCase, saveOrSubmitInspection } from '@/lib/inspections';
 import { parsePhotoUploads } from '@/lib/photos';
 import { overrideCasePriority, type PriorityFormState } from '@/lib/priority';
+import { handleRuleFormAction, type RuleFormState } from '@/lib/rules';
 
 export type InspectionFormState = {
   error?: 'caseInvalid' | 'needPhoto' | 'needInspectionPhoto' | 'needReport' | 'tooManyPhotos' | 'invalidCost';
@@ -139,4 +140,16 @@ export async function overridePriority(_: PriorityFormState, form: FormData): Pr
   revalidatePath('/ward-officer');
   revalidatePath('/complaint-officer');
   return ok ? { saved: true } : { error: 'caseInvalid' };
+}
+
+export async function manageRule(_: RuleFormState, form: FormData): Promise<RuleFormState> {
+  const staff = await requireRole('field_officer');
+  const caseId = text(form, 'id');
+  const res = await handleRuleFormAction(staff, form, await clientAddress());
+  revalidatePath('/field-officer');
+  revalidatePath(`/field-officer/${caseId}`);
+  revalidatePath('/ward-officer');
+  revalidatePath(`/ward-officer/${caseId}`);
+  revalidatePath('/complaint-officer');
+  return res;
 }

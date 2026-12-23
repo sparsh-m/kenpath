@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { clientAddress, requireRole } from '@/lib/auth/staff';
 import { overrideCasePriority, type PriorityFormState } from '@/lib/priority';
+import { handleRuleFormAction, type RuleFormState } from '@/lib/rules';
 import {
   approveWardCase,
   closeFlaggedCase,
@@ -113,4 +114,16 @@ export async function overridePriority(_: PriorityFormState, form: FormData): Pr
   revalidatePath('/field-officer');
   revalidatePath('/complaint-officer');
   return ok ? { saved: true } : { error: 'caseInvalid' };
+}
+
+export async function manageRule(_: RuleFormState, form: FormData): Promise<RuleFormState> {
+  const staff = await requireRole('ward_officer');
+  const caseId = text(form, 'id');
+  const res = await handleRuleFormAction(staff, form, await clientAddress());
+  revalidatePath('/ward-officer');
+  revalidatePath(`/ward-officer/${caseId}`);
+  revalidatePath('/field-officer');
+  revalidatePath(`/field-officer/${caseId}`);
+  revalidatePath('/complaint-officer');
+  return res;
 }

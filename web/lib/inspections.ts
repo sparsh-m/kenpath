@@ -93,6 +93,7 @@ export type FieldCaseDetail = FieldCaseSummary & {
   approved_review: ApprovedReviewSummary | null;
   completion: CompletionRecord | null;
   completion_photos: string[];
+  rule_match_status: string;
 };
 
 /** Assigned, approved, inspected, or closed cases for this officer (F1, F5, X4). */
@@ -195,6 +196,7 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
            c.ward_return_reason,
            coalesce(c.caller_phone, u.whatsapp_number) AS phone, c.caller_name,
            coalesce(c.checklist, '{}') AS checklist,
+           c.rule_match_status::text AS rule_match_status,
            ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
       FROM complaints c
       CROSS JOIN LATERAL (

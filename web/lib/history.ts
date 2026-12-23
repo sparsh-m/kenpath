@@ -201,6 +201,11 @@ export function formatCaseHistory(rows: CaseHistoryRow[], ctx: FormatCtx): Histo
       const toText = newP ? ctx.t(newP as never) : ctx.t('priorityCalculated' as never);
       details.push(`${ctx.t('priorityLabel' as never)}: ${fromText} → ${toText}`);
       if (reason) details.push(`${ctx.t('decisionReason' as never)}: ${reason}`);
+    } else if (r.action === 'rule_accepted' || r.action === 'rule_removed' || r.action === 'rule_attached') {
+      const ruleKey = str(n.rule_key);
+      const section = str(n.section);
+      if (ruleKey) details.push(section ? `${ruleKey} (§ ${section})` : ruleKey);
+      if (n.was_ai_suggested === true) details.push(ctx.t('ruleAiSuggestedTag' as never));
     }
 
     return {
