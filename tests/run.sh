@@ -12,6 +12,7 @@ docker compose up -d --build --wait web
 docker compose exec -T web node scripts/seed.mjs
 docker compose exec -T web node scripts/seed.mjs   # a second run must change nothing
 docker compose exec -T db psql -U postgres -d wardpravah -f - < db/tests/data_model.sql
+python3 tests/db_audit.py
 python3 tests/filing.py
 python3 tests/routing.py
 python3 tests/inspection.py

@@ -93,6 +93,8 @@ The database holds English only. Marathi screen text is in `web/messages/mr.json
 tests/run.sh
 ```
 
+Database checks run `db/tests/data_model.sql`, `tests/db_audit.py` (migration reversibility & catalog parity via `dbmate`, constraints/triggers/delete guards, role privilege matrix, adversarial PostgreSQL RLS/security-barrier/sandbox checks, and 3,000-complaint `EXPLAIN (ANALYZE, BUFFERS)` plan & latency assertions in `db/tests/comprehensive_audit.sql`), followed by the 14 Python end-to-end suites.
+
 ## What is in the database
 
 - 26 administrative wards with boundaries
