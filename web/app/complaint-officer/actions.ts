@@ -6,7 +6,7 @@ import { after } from 'next/server';
 import { toPhone } from '@/lib/auth/citizen';
 import { clientAddress, requireRole } from '@/lib/auth/staff';
 import * as cases from '@/lib/cases';
-import { addSuggestion, fileComplaint, MAX_PHOTOS, toPhoto, wardAt } from '@/lib/complaints';
+import { fileComplaint, MAX_PHOTOS, processComplaintIntake, toPhoto, wardAt } from '@/lib/complaints';
 
 export type CaseState = { error?: 'caseInvalid' | 'reasonNeeded' };
 
@@ -47,6 +47,13 @@ export async function flag(_: CaseState, form: FormData): Promise<CaseState> {
   return done(await cases.flagCase(staff, text(form, 'id'), text(form, 'reason'), note, await clientAddress()));
 }
 
+export async function referEmergency(_: CaseState, form: FormData): Promise<CaseState> {
+  const staff = await requireRole('complaint_officer');
+  const note = text(form, 'emergencyNote').slice(0, 500);
+  if (!note) return { error: 'reasonNeeded' };
+  return done(await cases.referEmergency(staff, text(form, 'id'), text(form, 'service'), note, await clientAddress()));
+}
+
 export type RegisterState = { error?: 'needDescription' | 'needLocation' | 'notYourWard' | 'badPhone' | 'needPhoto' };
 
 /** A complaint from someone at the counter or on the phone. A photo is not required. */
@@ -81,6 +88,6 @@ export async function register(_: RegisterState, form: FormData): Promise<Regist
     photos: photos.map((p) => p!),
     address: await clientAddress(),
   });
-  after(() => addSuggestion(filed!.id));
+  after(() => processComplaintIntake(filed!.id));
   redirect(`/complaint-officer?registered=${filed!.trackingNumber}`);
 }

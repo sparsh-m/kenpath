@@ -62,6 +62,9 @@ export type DuplicateCandidate = {
   suggested_type: string | null;
   status: string;
   description: string | null;
+  ai_matched: boolean;
+  distance_m: number | null;
+  similarity: number | null;
 };
 
 export type WardCompletionRecord = {
@@ -87,6 +90,14 @@ export type WardCaseDetail = Omit<WardCaseSummary, 'decided_at' | 'decision' | '
   checklist: string[];
   completion_proof: 'photo' | 'night_photo' | null;
   duplicate_of_tracking: string | null;
+  ai_emergency: boolean;
+  ai_emergency_reason: string | null;
+  ai_other_agency: boolean;
+  ai_other_agency_name: string | null;
+  ai_other_agency_reason: string | null;
+  emergency_referred_at: Date | null;
+  emergency_service: string | null;
+  emergency_note: string | null;
   inspection: InspectionRecord | null;
   inspection_photos: string[];
   completion: WardCompletionRecord | null;
@@ -168,6 +179,9 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
            sub.submitted_at,
            c.flag_reason::text AS flag_reason, c.flag_note,
            dup.tracking_number AS duplicate_of_tracking,
+           c.ai_emergency, c.ai_emergency_reason,
+           c.ai_other_agency, c.ai_other_agency_name, c.ai_other_agency_reason,
+           c.emergency_referred_at, c.emergency_service, c.emergency_note,
            coalesce(c.caller_phone, u.whatsapp_number) AS phone, c.caller_name,
            coalesce(c.checklist, '{}') AS checklist,
            ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
@@ -224,11 +238,18 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
   const duplicateCandidates =
     c.status === 'flagged'
       ? await sql<DuplicateCandidate[]>`
-          SELECT id, tracking_number, type::text AS type, suggested_type::text AS suggested_type,
-                 status::text AS status, left(description, 120) AS description
-            FROM complaints
-           WHERE ward = ${c.ward}::ward_code AND id <> ${caseId} AND status NOT IN ('rejected', 'closed')
-           ORDER BY created_at DESC
+          SELECT cand.id, cand.tracking_number, cand.type::text AS type, cand.suggested_type::text AS suggested_type,
+                 cand.status::text AS status, left(cand.description, 120) AS description,
+                 (cdc.candidate_id IS NOT NULL) AS ai_matched,
+                 cdc.distance_m, cdc.similarity
+            FROM complaints cand
+            LEFT JOIN complaint_duplicate_candidates cdc
+              ON cdc.complaint_id = ${caseId} AND cdc.candidate_id = cand.id
+           WHERE cand.ward = ${c.ward}::ward_code AND cand.id <> ${caseId} AND cand.status NOT IN ('rejected', 'closed')
+           ORDER BY (cdc.candidate_id IS NOT NULL) DESC,
+                    cdc.similarity DESC NULLS LAST,
+                    cdc.distance_m ASC NULLS LAST,
+                    cand.created_at DESC
            LIMIT 30`
       : [];
 

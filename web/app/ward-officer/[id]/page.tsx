@@ -85,9 +85,12 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
       : cand.suggested_type
         ? (typeMap.get(cand.suggested_type) ?? cand.suggested_type)
         : t('typeNotKnown');
+    const aiTag = cand.ai_matched
+      ? `[${t('aiMatchTag')}${cand.distance_m !== null ? ` · ${t('distanceMetres', { n: Math.round(cand.distance_m) })}` : ''}${cand.similarity !== null ? ` · ${t('matchPercent', { n: Math.round(cand.similarity * 100) })}` : ''}] `
+      : '';
     return {
       id: cand.id,
-      label: `${cand.tracking_number} · ${candType}${cand.description ? ` — ${cand.description}` : ''}`,
+      label: `${aiTag}${cand.tracking_number} · ${candType}${cand.description ? ` — ${cand.description}` : ''}`,
     };
   });
 
@@ -149,6 +152,20 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
             {t('flagReason')}: <strong>{t(c.flag_reason)}</strong>
           </p>
           {c.flag_note && <p className="text-sm">{c.flag_note}</p>}
+        </section>
+      )}
+
+      {c.emergency_referred_at && c.emergency_service && (
+        <section className="space-y-1 rounded-2xl border border-teal-300 bg-teal-50 p-4 text-teal-950">
+          <h2 className="font-bold">
+            {t('emergencyReferredBanner', {
+              service: ['1916', '112', '101', '100', '108'].includes(c.emergency_service)
+                ? t(`emergency_${c.emergency_service}` as never)
+                : c.emergency_service,
+            })}
+          </h2>
+          <p className="text-sm text-teal-800">{time.format(c.emergency_referred_at)}</p>
+          {c.emergency_note && <p className="text-sm">{c.emergency_note}</p>}
         </section>
       )}
 

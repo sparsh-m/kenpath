@@ -6,7 +6,7 @@ import { createCode, demoCodes, getCitizen, redeemCode, toPhone } from '@/lib/au
 import { setSessionCookies } from '@/lib/auth/cookies';
 import { createSession } from '@/lib/auth/session';
 import { clientAddress } from '@/lib/auth/staff';
-import { addSuggestion, fileComplaint, MAX_PHOTOS, toPhoto, wardAt } from '@/lib/complaints';
+import { fileComplaint, MAX_PHOTOS, processComplaintIntake, toPhoto, wardAt } from '@/lib/complaints';
 import { db } from '@/lib/db';
 
 export type CodeState = {
@@ -76,6 +76,6 @@ export async function submitComplaint(_: ReportState, form: FormData): Promise<R
   });
   if (!filed) return { error: 'dailyLimit' };
   // Runs after the reply is sent, so the citizen does not wait for the model.
-  after(() => addSuggestion(filed.id));
+  after(() => processComplaintIntake(filed.id));
   redirect(`/report/done?n=${filed.trackingNumber}`);
 }

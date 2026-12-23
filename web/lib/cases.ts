@@ -12,6 +12,19 @@ export type Tab = keyof typeof TABS;
 
 export const SEVERITIES = ['low', 'medium', 'high'] as const;
 export const FLAG_REASONS = ['spam', 'duplicate', 'other_agency', 'other'] as const;
+export const EMERGENCY_SERVICES = ['1916', '112', '101', '100', '108'] as const;
+
+export type DuplicateCandidateInfo = {
+  candidate_id: string;
+  tracking_number: string;
+  status: string;
+  type: string | null;
+  suggested_type: string | null;
+  description: string | null;
+  distance_m: number;
+  similarity: number | null;
+  match_method: 'vector_spatial' | 'spatial_type';
+};
 
 export type CaseRow = {
   id: string;
@@ -45,12 +58,24 @@ export type CaseRow = {
   ward_return_reason: string | null;
   flag_reason: (typeof FLAG_REASONS)[number] | null;
   flag_note: string | null;
+  ai_flag_status: string;
+  ai_emergency: boolean;
+  ai_emergency_reason: string | null;
+  ai_other_agency: boolean;
+  ai_other_agency_name: string | null;
+  ai_other_agency_reason: string | null;
+  emergency_referred_at: Date | null;
+  emergency_service: string | null;
+  emergency_note: string | null;
+  emergency_referred_by_label: string | null;
+  duplicate_candidates: DuplicateCandidateInfo[];
   photos: string[];
 };
 
 /** Most urgent first by the model's rating; unrated cases follow, oldest first. */
 export async function listCases(wards: string[], tab: Tab) {
-  const rows = await db()<CaseRow[]>`
+  const sql = db();
+  const rows = await sql<Omit<CaseRow, 'duplicate_candidates'>[]>`
     SELECT c.id, c.tracking_number, c.status, c.source, c.description, c.ward::text AS ward,
            ST_X(c.location) AS lng, ST_Y(c.location) AS lat, c.accuracy_m, c.created_at,
            coalesce(c.caller_phone, u.whatsapp_number) AS phone, c.caller_name,
@@ -60,17 +85,47 @@ export async function listCases(wards: string[], tab: Tab) {
            (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
            case_time_left_seconds(c.status, c.deadline_at) AS time_left_seconds,
            c.hold_reason, c.return_reason, c.ward_return_reason, c.flag_reason, c.flag_note,
+           c.ai_flag_status::text AS ai_flag_status, c.ai_emergency, c.ai_emergency_reason,
+           c.ai_other_agency, c.ai_other_agency_name, c.ai_other_agency_reason,
+           c.emergency_referred_at, c.emergency_service, c.emergency_note,
+           CASE WHEN er.id IS NOT NULL THEN er.staff_id || ' · ' || er.name ELSE NULL END AS emergency_referred_by_label,
            ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
       FROM complaints c
       LEFT JOIN users u ON u.id = c.citizen_id
       LEFT JOIN users o ON o.id = c.officer_id
+      LEFT JOIN users er ON er.id = c.emergency_referred_by
      WHERE c.ward::text = ANY(${wards}) AND c.status::text = ANY(${[...TABS[tab]]})
      ORDER BY (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) DESC,
               c.urgency DESC NULLS LAST,
               c.deadline_at ASC NULLS LAST,
               c.created_at ASC
      LIMIT 50`;
-  return [...rows];
+
+  const byCase = new Map<string, DuplicateCandidateInfo[]>();
+  if (rows.length > 0) {
+    const dupRows = await sql<(DuplicateCandidateInfo & { complaint_id: string })[]>`
+      SELECT cdc.complaint_id::text AS complaint_id,
+             cdc.candidate_id::text AS candidate_id,
+             cand.tracking_number,
+             cand.status::text AS status,
+             cand.type::text AS type,
+             cand.suggested_type::text AS suggested_type,
+             left(cand.description, 120) AS description,
+             cdc.distance_m,
+             cdc.similarity,
+             cdc.match_method
+        FROM complaint_duplicate_candidates cdc
+        JOIN complaints cand ON cand.id = cdc.candidate_id
+       WHERE cdc.complaint_id = ANY(${rows.map((r) => r.id)}::bigint[])
+       ORDER BY cdc.similarity DESC NULLS LAST, cdc.distance_m ASC`;
+    for (const { complaint_id, ...cand } of dupRows) {
+      const list = byCase.get(complaint_id) ?? [];
+      list.push(cand);
+      byCase.set(complaint_id, list);
+    }
+  }
+
+  return rows.map((r) => ({ ...r, duplicate_candidates: byCase.get(r.id) ?? [] }));
 }
 
 export async function countCases(wards: string[]) {
@@ -106,14 +161,21 @@ export async function officersFor(caseIds: string[]) {
 }
 
 type Actor = { id: string; staffId: string; wards: { code: string }[] };
-type Locked = { tracking_number: string; status: string; ward: string; created_at: Date };
+type Locked = {
+  tracking_number: string;
+  status: string;
+  ward: string;
+  created_at: Date;
+  ai_emergency: boolean;
+  ai_other_agency: boolean;
+};
 
 /** Runs `change` on a case in the officer's wards, if it is in one of the `from` states. */
 function onCase(actor: Actor, caseId: string, from: readonly string[], change: (sql: Parameters<Parameters<typeof transaction>[0]>[0], c: Locked) => Promise<boolean>) {
   if (!/^\d+$/.test(caseId)) return Promise.resolve(false);
   return transaction(async (sql) => {
     const [c] = await sql<Locked[]>`
-      SELECT tracking_number, status, ward::text AS ward, created_at FROM complaints
+      SELECT tracking_number, status, ward::text AS ward, created_at, ai_emergency, ai_other_agency FROM complaints
        WHERE id = ${caseId} AND ward::text = ANY(${actor.wards.map((w) => w.code)}) FOR UPDATE`;
     return c && from.includes(c.status) ? change(sql, c) : false;
   });
@@ -183,9 +245,44 @@ export function resumeCase(actor: Actor, caseId: string, address: string) {
 export function flagCase(actor: Actor, caseId: string, reason: string, note: string, address: string) {
   return onCase(actor, caseId, [...TABS.queue, ...TABS.held], async (sql, c) => {
     if (!(FLAG_REASONS as readonly string[]).includes(reason)) return false;
+    const [{ has_dup }] = await sql<{ has_dup: boolean }[]>`
+      SELECT EXISTS(SELECT 1 FROM complaint_duplicate_candidates WHERE complaint_id = ${caseId}) AS has_dup`;
+    const aiFlagged =
+      (reason === 'duplicate' && has_dup) ||
+      (reason === 'other_agency' && c.ai_other_agency) ||
+      (reason === 'other' && c.ai_emergency);
+
     await sql`UPDATE complaints SET status = 'flagged', flag_reason = ${reason}::flag_reason, flag_note = ${note}
               WHERE id = ${caseId}`;
-    await record(sql, { actor, action: 'case_flagged', target: c.tracking_number, new: { reason, note }, address });
+    await record(sql, {
+      actor,
+      action: 'case_flagged',
+      target: c.tracking_number,
+      new: { reason, note, ai_flagged: aiFlagged },
+      address,
+    });
+    return true;
+  });
+}
+
+/** Logs an emergency referral to 1916 or emergency services without closing or changing case status (K3, D54). */
+export function referEmergency(actor: Actor, caseId: string, service: string, note: string, address: string) {
+  return onCase(actor, caseId, [...TABS.queue, ...TABS.held], async (sql, c) => {
+    if (!(EMERGENCY_SERVICES as readonly string[]).includes(service) || !note.trim()) return false;
+    await sql`
+      UPDATE complaints
+         SET emergency_referred_at = now(),
+             emergency_referred_by = ${actor.id},
+             emergency_service = ${service},
+             emergency_note = ${note}
+       WHERE id = ${caseId}`;
+    await record(sql, {
+      actor,
+      action: 'emergency_referred',
+      target: c.tracking_number,
+      new: { service, note, ai_flagged: c.ai_emergency },
+      address,
+    });
     return true;
   });
 }

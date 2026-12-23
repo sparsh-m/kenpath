@@ -41,6 +41,8 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}  # empty: no type suggestions
       OPENROUTER_URL: ${OPENROUTER_URL:-}
       JEV_MODEL: ${JEV_MODEL:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+      AI_FLAG_MODEL: ${AI_FLAG_MODEL:-}
       UPLOAD_DIR: /data/uploads
     volumes: ["uploads:/data/uploads"]
     ports: ["127.0.0.1:3000:3000"]

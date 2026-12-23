@@ -8,7 +8,8 @@ export type AuditAction =
   | 'inspection_submitted' | 'case_returned'
   | 'case_approved' | 'ward_returned' | 'case_rejected' | 'flag_closed' | 'flag_returned'
   | 'case_closed'
-  | 'case_overdue';
+  | 'case_overdue'
+  | 'emergency_referred';
 
 export type AuditEntry = {
   actor: { id: string | null; staffId: string } | 'server' | null;

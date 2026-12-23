@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { requireRole } from '@/lib/auth/staff';
-import { countCases, FLAG_REASONS, listCases, officersFor, SEVERITIES, TABS, type CaseRow, type Tab } from '@/lib/cases';
+import { countCases, EMERGENCY_SERVICES, FLAG_REASONS, listCases, officersFor, SEVERITIES, TABS, type CaseRow, type Tab } from '@/lib/cases';
 import { db } from '@/lib/db';
 import { formatTimeLeft } from '@/lib/deadlines';
 import { formatCaseHistory, getCaseHistoryRows } from '@/lib/history';
@@ -96,13 +96,41 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
           : null,
       canResume: tab === 'held',
       canFlag: tab === 'queue' || tab === 'held',
+      aiEmergency: { flagged: r.ai_emergency, reason: r.ai_emergency_reason },
+      aiOtherAgency: { flagged: r.ai_other_agency, agency: r.ai_other_agency_name, reason: r.ai_other_agency_reason },
+      duplicateBadge: r.duplicate_candidates.length > 0 ? t('aiDuplicateBadge', { n: r.duplicate_candidates.length }) : null,
+      duplicateCandidates: r.duplicate_candidates.map((d) => ({
+        id: d.candidate_id,
+        number: d.tracking_number,
+        title: d.type
+          ? (typeName.get(d.type) ?? d.type)
+          : d.suggested_type
+            ? `${t('suggested')}: ${typeName.get(d.suggested_type) ?? d.suggested_type}`
+            : t('typeNotKnown'),
+        status: t(`status_${d.status}` as never),
+        distanceText: t('distanceMetres', { n: Math.round(d.distance_m) }),
+        similarityText: d.similarity === null ? null : t('matchPercent', { n: Math.round(d.similarity * 100) }),
+        description: d.description,
+        prefillNote: `${t('possibleDuplicateNote')} ${d.tracking_number} (${t('distanceMetres', { n: Math.round(d.distance_m) })}${d.similarity === null ? '' : `, ${t('matchPercent', { n: Math.round(d.similarity * 100) })}`})`.slice(0, 500),
+      })),
+      emergencyReferral:
+        r.emergency_referred_at && r.emergency_service
+          ? {
+              badge: t('emergencyReferredBadge', { service: t(`emergency_${r.emergency_service}` as never) }),
+              banner: t('emergencyReferredBanner', { service: t(`emergency_${r.emergency_service}` as never) }),
+              note: r.emergency_note ?? '',
+              at: time.format(r.emergency_referred_at),
+            }
+          : null,
     };
   });
 
   const options = <K extends Parameters<typeof t>[0]>(keys: readonly K[]) => keys.map((k) => ({ value: k, label: t(k) }));
+  const emergencyOptions = EMERGENCY_SERVICES.map((code) => ({ value: code, label: t(`emergency_${code}` as never) }));
   const labelKeys = ['previous', 'next', 'details', 'photo', 'noPhoto', 'mapFailed', 'type', 'chooseType', 'department', 'severity',
     'fieldOfficer', 'noOfficer', 'assign', 'holdCase', 'holdReason', 'resume', 'flagCase', 'flagReason', 'flagNote', 'caseInvalid',
-    'reasonNeeded', 'caseHistory', 'overdue'] as const;
+    'reasonNeeded', 'caseHistory', 'overdue', 'aiEmergencyBadge', 'aiOtherAgencyBadge', 'aiEmergencyHeading', 'aiOtherAgencyHeading',
+    'aiDuplicatesHeading', 'prefillFlag', 'emergencyReferralHeading', 'emergencyService', 'emergencyNote', 'referEmergencyAction'] as const;
 
   return (
     <>
@@ -145,6 +173,7 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
             departments: departments.map((d) => ({ value: d.code, label: name('departments', d.code, d.name) })),
             severities: options(SEVERITIES),
             reasons: options(FLAG_REASONS),
+            emergencyServices: emergencyOptions,
           }}
         />
       )}

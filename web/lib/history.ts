@@ -120,7 +120,19 @@ export function formatCaseHistory(rows: CaseHistoryRow[], ctx: FormatCtx): Histo
     } else if (r.action === 'case_flagged') {
       const reason = str(n.reason);
       const note = str(n.note);
-      if (reason) details.push(`${ctx.t(reason as never)}${note ? ` · ${note}` : ''}`);
+      const aiNote = n.ai_flagged === true ? ` (${ctx.t('aiFlagAgreed' as never)})` : '';
+      if (reason) details.push(`${ctx.t(reason as never)}${aiNote}${note ? ` · ${note}` : ''}`);
+    } else if (r.action === 'emergency_referred') {
+      const service = str(n.service);
+      const note = str(n.note);
+      const aiNote = n.ai_flagged === true ? ` (${ctx.t('aiFlagAgreed' as never)})` : '';
+      if (service) {
+        const svcLabel = ['1916', '112', '101', '100', '108'].includes(service)
+          ? ctx.t(`emergency_${service}` as never)
+          : service;
+        details.push(`${ctx.t('emergencyService' as never)}: ${svcLabel}${aiNote}`);
+      }
+      if (note) details.push(note);
     } else if (r.action === 'case_approved' || r.action === 'case_rejected') {
       const reason = str(n.reason);
       const order = str(n.order);

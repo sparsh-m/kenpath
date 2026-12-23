@@ -4,7 +4,7 @@ import { useActionState, useRef, useState } from 'react';
 import type { HistoryItem } from '@/lib/history';
 import { CaseHistory } from '../case-history';
 import { button, errorBox, field, plainButton } from '../ui';
-import { assign, flag, hold, resume, type CaseState } from './actions';
+import { assign, flag, hold, referEmergency, resume, type CaseState } from './actions';
 import { PointMap } from './point-map';
 
 type Option = { value: string; label: string };
@@ -35,16 +35,32 @@ export type Card = {
   };
   canResume: boolean;
   canFlag: boolean;
+  aiEmergency: { flagged: boolean; reason: string | null };
+  aiOtherAgency: { flagged: boolean; agency: string | null; reason: string | null };
+  duplicateBadge: string | null;
+  duplicateCandidates: {
+    id: string;
+    number: string;
+    title: string;
+    status: string;
+    distanceText: string;
+    similarityText: string | null;
+    description: string | null;
+    prefillNote: string;
+  }[];
+  emergencyReferral: null | { badge: string; banner: string; note: string; at: string };
 };
 
 export type DeckLabels = Record<
   | 'previous' | 'next' | 'details' | 'photo' | 'noPhoto' | 'mapFailed' | 'type' | 'chooseType' | 'department' | 'severity'
   | 'fieldOfficer' | 'noOfficer' | 'assign' | 'holdCase' | 'holdReason' | 'resume' | 'flagCase' | 'flagReason' | 'flagNote'
-  | 'caseInvalid' | 'reasonNeeded' | 'caseHistory' | 'overdue',
+  | 'caseInvalid' | 'reasonNeeded' | 'caseHistory' | 'overdue'
+  | 'aiEmergencyBadge' | 'aiOtherAgencyBadge' | 'aiEmergencyHeading' | 'aiOtherAgencyHeading'
+  | 'aiDuplicatesHeading' | 'prefillFlag' | 'emergencyReferralHeading' | 'emergencyService' | 'emergencyNote' | 'referEmergencyAction',
   string
 >;
 
-type Lists = { types: Option[]; departments: Option[]; severities: Option[]; reasons: Option[] };
+type Lists = { types: Option[]; departments: Option[]; severities: Option[]; reasons: Option[]; emergencyServices: Option[] };
 
 const URGENCY_STYLE = { high: 'bg-red-100 text-red-800', medium: 'bg-amber-100 text-amber-800', low: 'bg-slate-100 text-slate-700' };
 
@@ -89,6 +105,16 @@ export function Deck({ cards, labels, lists }: { cards: Card[]; labels: DeckLabe
 
 function CaseCard({ card, labels, lists }: { card: Card; labels: DeckLabels; lists: Lists }) {
   const [open, setOpen] = useState(false);
+  const [flagReason, setFlagReason] = useState('spam');
+  const [flagNote, setFlagNote] = useState('');
+  const flagSectionRef = useRef<HTMLFormElement>(null);
+
+  const prefillFlag = (reason: string, note: string) => {
+    setFlagReason(reason);
+    setFlagNote(note.slice(0, 500));
+    flagSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+
   return (
     <article id={card.number} className="w-full shrink-0 snap-center overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-md">
       {card.photos.length > 0 ? (
@@ -103,6 +129,26 @@ function CaseCard({ card, labels, lists }: { card: Card; labels: DeckLabels; lis
             <span className="rounded-full bg-red-600 px-2.5 py-0.5 font-semibold text-white">{labels.overdue}</span>
           )}
           <span className={`inline-block rounded-full px-3 py-0.5 text-sm ${URGENCY_STYLE[card.urgency.level ?? 'low']}`}>{card.urgency.label}</span>
+          {card.aiEmergency.flagged && (
+            <span className="rounded-full bg-red-100 px-2.5 py-0.5 font-semibold text-red-900">{labels.aiEmergencyBadge}</span>
+          )}
+          {card.duplicateBadge && (
+            <span className="rounded-full bg-purple-100 px-2.5 py-0.5 font-semibold text-purple-900">
+              {card.duplicateBadge}
+            </span>
+          )}
+          {card.aiOtherAgency.flagged && (
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 font-semibold text-amber-900">
+              {card.aiOtherAgency.agency
+                ? `${labels.aiOtherAgencyBadge}: ${card.aiOtherAgency.agency}`
+                : labels.aiOtherAgencyBadge}
+            </span>
+          )}
+          {card.emergencyReferral && (
+            <span className="rounded-full bg-teal-100 px-2.5 py-0.5 font-semibold text-teal-900">
+              {card.emergencyReferral.badge}
+            </span>
+          )}
         </div>
         <h2 className="text-lg font-bold">{card.title}</h2>
         <p className="text-sm text-slate-600">
@@ -126,11 +172,95 @@ function CaseCard({ card, labels, lists }: { card: Card; labels: DeckLabels; lis
           {card.facts.map((f) => (
             <p key={f}>{f}</p>
           ))}
+          {card.aiEmergency.flagged && (
+            <section className="space-y-1 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-950">
+              <p className="font-semibold">{labels.aiEmergencyHeading}</p>
+              {card.aiEmergency.reason && <p>{card.aiEmergency.reason}</p>}
+            </section>
+          )}
+          {card.emergencyReferral && (
+            <section className="space-y-1 rounded-lg border border-teal-300 bg-teal-50 p-3 text-sm text-teal-950">
+              <p className="font-semibold">
+                {card.emergencyReferral.banner} · {card.emergencyReferral.at}
+              </p>
+              {card.emergencyReferral.note && <p>{card.emergencyReferral.note}</p>}
+            </section>
+          )}
+          {card.aiOtherAgency.flagged && (
+            <section className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+              <p className="font-semibold">
+                {card.aiOtherAgency.agency
+                  ? `${labels.aiOtherAgencyHeading}: ${card.aiOtherAgency.agency}`
+                  : labels.aiOtherAgencyHeading}
+              </p>
+              {card.aiOtherAgency.reason && <p>{card.aiOtherAgency.reason}</p>}
+              {card.canFlag && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    prefillFlag(
+                      'other_agency',
+                      [card.aiOtherAgency.agency, card.aiOtherAgency.reason].filter(Boolean).join(': '),
+                    )
+                  }
+                  className={plainButton}
+                >
+                  {labels.prefillFlag}
+                </button>
+              )}
+            </section>
+          )}
+          {card.duplicateCandidates.length > 0 && (
+            <section className="space-y-2 rounded-lg border border-purple-300 bg-purple-50 p-3 text-sm text-purple-950">
+              <p className="font-semibold">{labels.aiDuplicatesHeading}</p>
+              <ul className="space-y-2">
+                {card.duplicateCandidates.map((cand) => (
+                  <li key={cand.id} className="rounded border border-purple-200 bg-white p-2">
+                    <p className="font-semibold">
+                      {cand.number} · {cand.title}
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      {[cand.status, cand.distanceText, cand.similarityText].filter(Boolean).join(' · ')}
+                    </p>
+                    {cand.description && <p className="mt-1 text-xs text-slate-700">{cand.description}</p>}
+                    {card.canFlag && (
+                      <button
+                        type="button"
+                        onClick={() => prefillFlag('duplicate', cand.prefillNote)}
+                        className="mt-1.5 rounded border border-purple-300 px-2 py-1 text-xs font-medium text-purple-900 hover:bg-purple-100"
+                      >
+                        {labels.prefillFlag}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {open && <PointMap lng={card.lng} lat={card.lat} failed={labels.mapFailed} />}
           {card.form && <AssignForm card={card} form={card.form} labels={labels} lists={lists} />}
           {card.canResume && <ResumeForm id={card.id} labels={labels} />}
           {card.form && <HoldForm id={card.id} labels={labels} />}
-          {card.canFlag && <FlagForm id={card.id} labels={labels} reasons={lists.reasons} />}
+          {card.canFlag && (
+            <FlagForm
+              id={card.id}
+              labels={labels}
+              reasons={lists.reasons}
+              reason={flagReason}
+              note={flagNote}
+              onReasonChange={setFlagReason}
+              onNoteChange={setFlagNote}
+              formRef={flagSectionRef}
+            />
+          )}
+          {card.canFlag && (
+            <ReferEmergencyForm
+              id={card.id}
+              labels={labels}
+              services={lists.emergencyServices}
+              defaultNote={card.aiEmergency.reason ?? ''}
+            />
+          )}
           <CaseHistory items={card.history} heading={labels.caseHistory} />
         </div>
       </details>
@@ -234,15 +364,33 @@ function HoldForm({ id, labels }: { id: string; labels: DeckLabels }) {
   );
 }
 
-function FlagForm({ id, labels, reasons }: { id: string; labels: DeckLabels; reasons: Option[] }) {
+function FlagForm({
+  id,
+  labels,
+  reasons,
+  reason,
+  note,
+  onReasonChange,
+  onNoteChange,
+  formRef,
+}: {
+  id: string;
+  labels: DeckLabels;
+  reasons: Option[];
+  reason: string;
+  note: string;
+  onReasonChange: (v: string) => void;
+  onNoteChange: (v: string) => void;
+  formRef: React.RefObject<HTMLFormElement | null>;
+}) {
   const [state, action, pending] = useActionState<CaseState, FormData>(flag, {});
   return (
-    <form action={action} className="space-y-2 border-t border-slate-200 pt-3">
+    <form ref={formRef} action={action} className="space-y-2 border-t border-slate-200 pt-3">
       <Problem state={state} labels={labels} />
       <input type="hidden" name="id" value={id} />
       <label className="block">
         {labels.flagReason}
-        <select name="reason" className={field}>
+        <select name="reason" value={reason} onChange={(e) => onReasonChange(e.target.value)} className={field}>
           {reasons.map((r) => (
             <option key={r.value} value={r.value}>
               {r.label}
@@ -252,10 +400,48 @@ function FlagForm({ id, labels, reasons }: { id: string; labels: DeckLabels; rea
       </label>
       <label className="block">
         {labels.flagNote}
-        <input name="note" required maxLength={500} className={field} />
+        <input name="note" required maxLength={500} value={note} onChange={(e) => onNoteChange(e.target.value)} className={field} />
       </label>
       <button disabled={pending} className={plainButton}>
         {labels.flagCase}
+      </button>
+    </form>
+  );
+}
+
+function ReferEmergencyForm({
+  id,
+  labels,
+  services,
+  defaultNote,
+}: {
+  id: string;
+  labels: DeckLabels;
+  services: Option[];
+  defaultNote: string;
+}) {
+  const [state, action, pending] = useActionState<CaseState, FormData>(referEmergency, {});
+  return (
+    <form action={action} className="space-y-2 border-t border-red-200 pt-3">
+      <h3 className="text-sm font-semibold text-red-900">{labels.emergencyReferralHeading}</h3>
+      <Problem state={state} labels={labels} />
+      <input type="hidden" name="id" value={id} />
+      <label className="block">
+        {labels.emergencyService}
+        <select name="service" defaultValue="1916" className={field}>
+          {services.map((s) => (
+            <option key={s.value} value={s.value}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block">
+        {labels.emergencyNote}
+        <input name="emergencyNote" required maxLength={500} defaultValue={defaultNote} className={field} />
+      </label>
+      <button disabled={pending} className="min-h-11 rounded-md border border-red-300 bg-red-50 px-4 text-red-900 hover:bg-red-100 disabled:opacity-50">
+        {labels.referEmergencyAction}
       </button>
     </form>
   );
