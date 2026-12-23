@@ -103,8 +103,7 @@ export async function listCases(wards: string[], tab: Tab, page = 1) {
            c.ai_other_agency, c.ai_other_agency_name, c.ai_other_agency_reason,
            c.emergency_referred_at, c.emergency_service, c.emergency_note,
            CASE WHEN er.id IS NOT NULL THEN er.staff_id || ' · ' || er.name ELSE NULL END AS emergency_referred_by_label,
-           c.rule_match_status::text AS rule_match_status,
-           ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
+           c.rule_match_status::text AS rule_match_status
       FROM complaints c
       CROSS JOIN LATERAL (
         SELECT case_priority_score(c.urgency, c.priority_override, c.status, c.deadline_at, c.deadline_hours, c.repeat_count, c.duplicate_count) AS priority_score
@@ -122,30 +121,49 @@ export async function listCases(wards: string[], tab: Tab, page = 1) {
      LIMIT ${CO_PAGE_SIZE} OFFSET ${offset}`;
 
   const byCase = new Map<string, DuplicateCandidateInfo[]>();
+  const photosByCase = new Map<string, string[]>();
   if (rows.length > 0) {
-    const dupRows = await sql<(DuplicateCandidateInfo & { complaint_id: string })[]>`
-      SELECT cdc.complaint_id::text AS complaint_id,
-             cdc.candidate_id::text AS candidate_id,
-             cand.tracking_number,
-             cand.status::text AS status,
-             cand.type::text AS type,
-             cand.suggested_type::text AS suggested_type,
-             left(cand.description, 120) AS description,
-             cdc.distance_m,
-             cdc.similarity,
-             cdc.match_method
-        FROM complaint_duplicate_candidates cdc
-        JOIN complaints cand ON cand.id = cdc.candidate_id
-       WHERE cdc.complaint_id = ANY(${rows.map((r) => r.id)}::bigint[])
-       ORDER BY cdc.similarity DESC NULLS LAST, cdc.distance_m ASC`;
+    const caseIds = rows.map((r) => r.id);
+    const [dupRows, photoRows] = await Promise.all([
+      sql<(DuplicateCandidateInfo & { complaint_id: string })[]>`
+        SELECT cdc.complaint_id::text AS complaint_id,
+               cdc.candidate_id::text AS candidate_id,
+               cand.tracking_number,
+               cand.status::text AS status,
+               cand.type::text AS type,
+               cand.suggested_type::text AS suggested_type,
+               left(cand.description, 120) AS description,
+               cdc.distance_m,
+               cdc.similarity,
+               cdc.match_method
+          FROM complaint_duplicate_candidates cdc
+          JOIN complaints cand ON cand.id = cdc.candidate_id
+         WHERE cdc.complaint_id = ANY(${caseIds}::bigint[])
+         ORDER BY cdc.similarity DESC NULLS LAST, cdc.distance_m ASC`,
+      sql<{ complaint_id: string; id: string }[]>`
+        SELECT complaint_id::text AS complaint_id, id::text AS id
+          FROM complaint_photos
+         WHERE complaint_id = ANY(${caseIds}::bigint[])
+           AND kind = 'complaint'
+         ORDER BY created_at, id`,
+    ]);
     for (const { complaint_id, ...cand } of dupRows) {
       const list = byCase.get(complaint_id) ?? [];
       list.push(cand);
       byCase.set(complaint_id, list);
     }
+    for (const { complaint_id, id } of photoRows) {
+      const list = photosByCase.get(complaint_id) ?? [];
+      list.push(id);
+      photosByCase.set(complaint_id, list);
+    }
   }
 
-  return rows.map((r) => ({ ...r, duplicate_candidates: byCase.get(r.id) ?? [] }));
+  return rows.map((r) => ({
+    ...r,
+    photos: photosByCase.get(r.id) ?? [],
+    duplicate_candidates: byCase.get(r.id) ?? [],
+  }));
 }
 
 export async function countCases(wards: string[]) {
@@ -159,43 +177,117 @@ export async function countCases(wards: string[]) {
 
 export type Officer = { id: string; label: string; department: string; open: number; metres: number | null };
 
+function haversineMeters(lng1: number, lat1: number, lng2: number, lat2: number): number {
+  const R = 6_371_000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
 /**
  * Field officers who cover each case's ward, in the order to offer them: fewest open cases,
  * then the one with an open case nearest to this one.
  */
 export async function officersFor(caseIds: string[]) {
   if (caseIds.length === 0) return {} as Record<string, Officer[]>;
-  const rows = await db()<(Officer & { case_id: string })[]>`
-    WITH target_cases AS (
-      SELECT id, ward, location::geography AS geog
-        FROM complaints
-       WHERE id = ANY(${caseIds}::bigint[])
-    ),
-    eligible_officers AS (
-      SELECT DISTINCT u.id, u.staff_id, u.name, u.department, w.ward
-        FROM target_cases tc
-        JOIN user_wards w ON w.ward = tc.ward
-        JOIN users u ON u.id = w.user_id AND u.role = 'field_officer' AND u.active
-    ),
-    open_cases AS (
-      SELECT o.id, o.officer_id, o.location::geography AS geog
-        FROM complaints o
-       WHERE o.officer_id IN (SELECT DISTINCT id FROM eligible_officers)
-         AND o.status IN ('assigned','inspected','approved','completion_review')
-    )
-    SELECT tc.id AS case_id,
-           eo.id,
-           eo.staff_id || ' · ' || eo.name AS label,
-           eo.department,
-           count(oc.id)::int AS open,
-           min(ST_Distance(oc.geog, tc.geog)) AS metres
-      FROM target_cases tc
-      JOIN eligible_officers eo ON eo.ward = tc.ward
-      LEFT JOIN open_cases oc ON oc.officer_id = eo.id AND oc.id <> tc.id
-     GROUP BY tc.id, eo.id, eo.staff_id, eo.name, eo.department
-     ORDER BY open, metres NULLS LAST, eo.staff_id`;
+  const sql = db();
+  const targetCases = await sql<{ id: string; ward: string; lng: number; lat: number }[]>`
+    SELECT id::text AS id, ward::text AS ward, ST_X(location) AS lng, ST_Y(location) AS lat
+      FROM complaints
+     WHERE id = ANY(${caseIds}::bigint[])`;
+  if (targetCases.length === 0) return {} as Record<string, Officer[]>;
+
+  const wards = [...new Set(targetCases.map((tc) => tc.ward))];
+  const eligibleRows = await sql<{
+    id: string;
+    staff_id: string;
+    label: string;
+    department: string;
+    ward: string;
+  }[]>`
+    SELECT DISTINCT u.id::text AS id,
+           u.staff_id,
+           u.staff_id || ' · ' || u.name AS label,
+           u.department::text AS department,
+           w.ward::text AS ward
+      FROM user_wards w
+      JOIN users u ON u.id = w.user_id
+     WHERE w.ward = ANY(${wards}::ward_code[])
+       AND u.role = 'field_officer'
+       AND u.active`;
+  if (eligibleRows.length === 0) return {} as Record<string, Officer[]>;
+
+  const officerIds = [...new Set(eligibleRows.map((o) => o.id))];
+  const openCoordRows = await sql<{ id: string; officer_id: string; lng: number; lat: number }[]>`
+    SELECT id::text AS id, officer_id::text AS officer_id, ST_X(location) AS lng, ST_Y(location) AS lat
+      FROM complaints
+     WHERE officer_id = ANY(${officerIds}::bigint[])
+       AND status IN ('assigned','inspected','approved','completion_review')`;
+
+  const openCoordsByOfficer = new Map<string, { id: string; lng: number; lat: number }[]>();
+  const openOwnerByCaseId = new Map<string, string>();
+  for (const row of openCoordRows) {
+    let list = openCoordsByOfficer.get(row.officer_id);
+    if (!list) {
+      list = [];
+      openCoordsByOfficer.set(row.officer_id, list);
+    }
+    list.push({ id: row.id, lng: row.lng, lat: row.lat });
+    openOwnerByCaseId.set(row.id, row.officer_id);
+  }
+
+  type EligibleOfficer = (typeof eligibleRows)[number];
+  const officersByWard = new Map<string, EligibleOfficer[]>();
+  for (const o of eligibleRows) {
+    let list = officersByWard.get(o.ward);
+    if (!list) {
+      list = [];
+      officersByWard.set(o.ward, list);
+    }
+    list.push(o);
+  }
+
   const byCase: Record<string, Officer[]> = {};
-  for (const { case_id, ...officer } of rows) (byCase[case_id] ??= []).push(officer);
+  for (const tc of targetCases) {
+    const wardOfficers = officersByWard.get(tc.ward);
+    if (!wardOfficers || wardOfficers.length === 0) continue;
+    const excludedOwner = openOwnerByCaseId.get(tc.id);
+    const list: (Officer & { staff_id: string })[] = wardOfficers.map((eo) => {
+      const coords = openCoordsByOfficer.get(eo.id);
+      const rawOpen = coords?.length ?? 0;
+      const open = excludedOwner === eo.id ? Math.max(0, rawOpen - 1) : rawOpen;
+      let metres: number | null = null;
+      if (coords && open > 0) {
+        let best = Infinity;
+        for (const pt of coords) {
+          if (pt.id === tc.id) continue;
+          const d = haversineMeters(tc.lng, tc.lat, pt.lng, pt.lat);
+          if (d < best) best = d;
+        }
+        if (best !== Infinity) metres = best;
+      }
+      return {
+        id: eo.id,
+        label: eo.label,
+        department: eo.department,
+        open,
+        metres,
+        staff_id: eo.staff_id,
+      };
+    });
+    list.sort((a, b) => {
+      if (a.open !== b.open) return a.open - b.open;
+      const am = a.metres ?? Infinity;
+      const bm = b.metres ?? Infinity;
+      if (am !== bm) return am - bm;
+      return a.staff_id < b.staff_id ? -1 : a.staff_id > b.staff_id ? 1 : 0;
+    });
+    byCase[tc.id] = list.map(({ staff_id: _s, ...officer }) => officer);
+  }
   return byCase;
 }
 

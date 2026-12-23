@@ -5,7 +5,7 @@ export const SPOT_WINDOWS = ['30d', '90d', 'all'] as const;
 export type SpotWindow = (typeof SPOT_WINDOWS)[number];
 
 export const MAX_SPOTS = 50;
-export const MAX_CASES_PER_SPOT = 10;
+export const MAX_CASES_PER_SPOT = 5;
 
 export type SpotCaseItem = {
   id: string;
@@ -107,7 +107,7 @@ export async function listRepeatSpots(wards: string[], window: SpotWindow = '90d
            c.type::text AS type,
            c.suggested_type::text AS suggested_type,
            c.department::text AS department,
-           c.description,
+           left(c.description, 160) AS description,
            c.created_at,
            (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
            ST_X(c.location) AS lng,

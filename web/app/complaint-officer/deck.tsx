@@ -12,6 +12,22 @@ import { PointMap } from './point-map';
 
 type Option = { value: string; label: string };
 
+export type CardRule = Pick<
+  ComplaintRuleItem,
+  | 'rule_key'
+  | 'document_title'
+  | 'section'
+  | 'kind'
+  | 'summary'
+  | 'text'
+  | 'pdf_page'
+  | 'note'
+  | 'checked'
+  | 'source'
+  | 'status'
+  | 'confidence'
+>;
+
 export type Card = {
   id: string;
   number: string;
@@ -30,7 +46,7 @@ export type Card = {
   priorityOverride: 'low' | 'medium' | 'high' | null;
   priorityOverrideReason: string | null;
   canOverridePriority: boolean;
-  rules: ComplaintRuleItem[];
+  rules: CardRule[];
   ruleMatchStatus: string;
   effectiveType: string | null;
   canEditRules: boolean;
@@ -301,7 +317,7 @@ function CaseCard({
             </section>
           )}
           {open && <PointMap lng={card.lng} lat={card.lat} failed={labels.mapFailed} />}
-          {card.form && <AssignForm card={card} form={card.form} labels={labels} lists={lists} />}
+          {card.form && <AssignForm card={card} form={card.form} labels={labels} lists={lists} open={open} />}
           {card.canResume && <ResumeForm id={card.id} labels={labels} />}
           {card.form && <HoldForm id={card.id} labels={labels} />}
           {card.canFlag && (
@@ -335,8 +351,16 @@ function CaseCard({
           )}
           <RulesPanel
             caseId={card.id}
-            rules={card.rules}
-            catalogue={catalogue}
+            rules={card.rules as unknown as ComplaintRuleItem[]}
+            catalogue={
+              open
+                ? catalogue
+                : (() => {
+                    const activeKeys = new Set(card.rules.map((r) => r.rule_key));
+                    const first = catalogue.find((opt) => !activeKeys.has(opt.key));
+                    return first ? [first] : [];
+                  })()
+            }
             effectiveType={card.effectiveType}
             ruleMatchStatus={card.ruleMatchStatus}
             canEdit={card.canEditRules}
@@ -373,7 +397,19 @@ function Select({ name, label, options, value, onChange }: { name: string; label
   );
 }
 
-function AssignForm({ card, form, labels, lists }: { card: Card; form: NonNullable<Card['form']>; labels: DeckLabels; lists: Lists }) {
+function AssignForm({
+  card,
+  form,
+  labels,
+  lists,
+  open,
+}: {
+  card: Card;
+  form: NonNullable<Card['form']>;
+  labels: DeckLabels;
+  lists: Lists;
+  open: boolean;
+}) {
   const [state, action, pending] = useActionState<CaseState, FormData>(assign, {});
   const [type, setType] = useState(form.type);
   const [department, setDepartment] = useState(lists.departmentOfType[form.type] ?? '');
@@ -384,6 +420,18 @@ function AssignForm({ card, form, labels, lists }: { card: Card; form: NonNullab
   const officer = officers.some((o) => o.id === chosen) ? chosen : (officers[0]?.id ?? '');
   const normalHours = lists.typeDeadlines[type] ?? null;
   const urgentHours = normalHours === null ? null : Math.max(1, Math.floor(normalHours / 2));
+  const typeOptions = open
+    ? [{ value: '', label: labels.chooseType }, ...lists.types]
+    : [
+        { value: '', label: labels.chooseType },
+        ...(type ? lists.types.filter((o) => o.value === type) : []),
+      ];
+  const deptOptions = open
+    ? [{ value: '', label: '—' }, ...lists.departments]
+    : [
+        { value: '', label: '—' },
+        ...(department ? lists.departments.filter((o) => o.value === department) : []),
+      ];
 
   return (
     <form action={action} className="space-y-3">
@@ -392,14 +440,14 @@ function AssignForm({ card, form, labels, lists }: { card: Card; form: NonNullab
       <Select
         name="type"
         label={labels.type}
-        options={[{ value: '', label: labels.chooseType }, ...lists.types]}
+        options={typeOptions}
         value={type}
         onChange={(v) => {
           setType(v);
           setDepartment(lists.departmentOfType[v] ?? '');
         }}
       />
-      <Select name="department" label={labels.department} options={[{ value: '', label: '—' }, ...lists.departments]} value={department} onChange={setDepartment} />
+      <Select name="department" label={labels.department} options={deptOptions} value={department} onChange={setDepartment} />
       <Select name="severity" label={labels.severity} options={[{ value: '', label: '—' }, ...lists.severities]} value={severity} onChange={setSeverity} />
       {department && officers.length === 0 ? (
         <p className={errorBox}>{labels.noOfficer}</p>

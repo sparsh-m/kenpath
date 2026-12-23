@@ -1,27 +1,55 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { record } from '@/lib/audit';
-import { transaction } from '@/lib/db';
+import { db, transaction } from '@/lib/db';
 import { SESSION_SECONDS, signAccessToken } from './tokens';
 
 // Two requests sent together may carry the same refresh token. Within this window
 // the second one is let through instead of being treated as a stolen token.
 const REUSE_GRACE_SECONDS = 10;
+const CLEANUP_INTERVAL_MS = 60_000;
+
+const globalForSessionCleanup = globalThis as unknown as {
+  __wardpravahLastSessionCleanup?: number;
+  __wardpravahSessionCleanupRunning?: boolean;
+};
 
 export type Tokens = { access: string; refresh: string | null; expires: Date };
 
 const hash = (token: string) => createHash('sha256').update(token).digest();
 
-export async function createSession(userId: string, address: string): Promise<Tokens> {
+function pruneExpiredSessions() {
+  const now = Date.now();
+  if (
+    globalForSessionCleanup.__wardpravahSessionCleanupRunning ||
+    now - (globalForSessionCleanup.__wardpravahLastSessionCleanup ?? 0) < CLEANUP_INTERVAL_MS
+  ) {
+    return;
+  }
+  globalForSessionCleanup.__wardpravahLastSessionCleanup = now;
+  globalForSessionCleanup.__wardpravahSessionCleanupRunning = true;
+  void db()`DELETE FROM sessions WHERE expires_at < now()`
+    .catch((err) => {
+      console.error('sessions cleanup failed:', err instanceof Error ? err.message : err);
+    })
+    .finally(() => {
+      globalForSessionCleanup.__wardpravahSessionCleanupRunning = false;
+    });
+}
+
+export async function createSession(userId: string, address: string, staffId?: string): Promise<Tokens> {
+  pruneExpiredSessions();
   const refresh = randomBytes(32).toString('base64url');
   const session = await transaction(async (sql) => {
-    await sql`DELETE FROM sessions WHERE expires_at < now()`;
     const [row] = await sql<{ id: string; expires_at: Date }[]>`
       INSERT INTO sessions (user_id, expires_at)
       VALUES (${userId}, now() + make_interval(secs => ${SESSION_SECONDS}))
       RETURNING id, expires_at`;
     await sql`INSERT INTO refresh_tokens (token_hash, session_id) VALUES (${hash(refresh)}, ${row.id})`;
-    const [{ staff_id }] = await sql<{ staff_id: string }[]>`SELECT coalesce(staff_id, 'citizen') AS staff_id FROM users WHERE id = ${userId}`;
-    await record(sql, { actor: { id: userId, staffId: staff_id }, action: 'signed_in', address });
+    const actorStaffId =
+      staffId ??
+      (await sql<{ staff_id: string }[]>`SELECT coalesce(staff_id, 'citizen') AS staff_id FROM users WHERE id = ${userId}`)[0]
+        .staff_id;
+    await record(sql, { actor: { id: userId, staffId: actorStaffId }, action: 'signed_in', address });
     return row;
   });
   return { access: await signAccessToken(userId, session.id, session.expires_at), refresh, expires: session.expires_at };

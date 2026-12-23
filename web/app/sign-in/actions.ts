@@ -14,6 +14,6 @@ export async function signIn(_: SignInState, form: FormData): Promise<SignInStat
   const address = await clientAddress();
   const check = await checkPassword(staffId, password, address);
   if (!check.ok) return { error: check.reason, staffId };
-  await setSessionCookies(await createSession(check.userId, address));
+  await setSessionCookies(await createSession(check.userId, address, staffId));
   redirect(check.mustChange ? '/change-password' : '/sign-in'); // /sign-in sends each role home
 }

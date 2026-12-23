@@ -1,12 +1,12 @@
 import Link from 'next/link';
 import { requireRole } from '@/lib/auth/staff';
 import { CO_PAGE_SIZE, countCases, EMERGENCY_SERVICES, FLAG_REASONS, listCases, officersFor, SEVERITIES, TABS, type Tab } from '@/lib/cases';
-import { db } from '@/lib/db';
 import { formatTimeLeft } from '@/lib/deadlines';
 import { formatCaseHistory, getCaseHistoryRows } from '@/lib/history';
 import { getI18n } from '@/lib/i18n';
 import { formatPriorityBadge } from '@/lib/priority';
-import { getComplaintRules, listCatalogueRules, RULE_LABEL_KEYS } from '@/lib/rules';
+import { getCachedCatalogueRules, getComplaintTypes, getDepartments, getWards } from '@/lib/ref-cache';
+import { getComplaintRules, RULE_LABEL_KEYS } from '@/lib/rules';
 import { button } from '../ui';
 import { Deck, type Card } from './deck';
 
@@ -19,13 +19,11 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
   const tab: Tab = params.tab && Object.hasOwn(TABS, params.tab) ? (params.tab as Tab) : 'queue';
   const requestedPage = Math.max(1, Number.parseInt(params.page ?? '1', 10) || 1);
   const wards = staff.wards.map((w) => w.code);
-  const sql = db();
   const [counts, types, allDepartments, wardRows] = await Promise.all([
     countCases(wards),
-    sql<{ code: string; name: string; department: string; deadline_hours: number }[]>`
-      SELECT code, name, department, deadline_hours FROM complaint_types ORDER BY code`,
-    sql<{ code: string; name: string; outside_agency: boolean }[]>`SELECT code, name, outside_agency FROM departments ORDER BY code`,
-    sql<{ code: string; name: string }[]>`SELECT code, name FROM wards`,
+    getComplaintTypes(),
+    getDepartments(),
+    getWards(),
   ]);
   const totalInTab = counts[tab];
   const totalPages = Math.max(1, Math.ceil(totalInTab / CO_PAGE_SIZE));
@@ -33,7 +31,7 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
   const canEditRules = tab === 'queue' || tab === 'held';
   const [rows, catalogueRules] = await Promise.all([
     listCases(wards, tab, page),
-    canEditRules ? listCatalogueRules() : Promise.resolve([]),
+    canEditRules ? getCachedCatalogueRules() : Promise.resolve([]),
   ]);
   const departments = allDepartments.filter((d) => !d.outside_agency);
   const [officers, historyByTarget, rulesByCase] = await Promise.all([
@@ -70,7 +68,20 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
       priorityOverride: r.priority_override,
       priorityOverrideReason: r.priority_override_reason,
       canOverridePriority: tab === 'queue' || tab === 'held',
-      rules: rulesByCase[r.id] ?? [],
+      rules: (rulesByCase[r.id] ?? []).map((rule) => ({
+        rule_key: rule.rule_key,
+        document_title: rule.document_title,
+        section: rule.section,
+        kind: rule.kind,
+        summary: rule.summary,
+        text: rule.text,
+        pdf_page: rule.pdf_page,
+        note: rule.note,
+        checked: rule.checked,
+        source: rule.source,
+        status: rule.status,
+        confidence: rule.confidence,
+      })),
       ruleMatchStatus: r.rule_match_status,
       effectiveType: r.type ?? r.suggested_type,
       canEditRules: tab === 'queue' || tab === 'held',

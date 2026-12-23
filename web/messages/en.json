@@ -501,5 +501,6 @@
   "submittingCompletion": "Submitting…",
   "pageOfTotal": "Page {page} of {total} ({n} cases)",
   "spotsShowingTop": "Showing top {shown} of {total} spots",
-  "spotsCasesShowingTop": "Showing {shown} of {total} complaints (active & newest first)"
+  "spotsCasesShowingTop": "Showing {shown} of {total} complaints (active & newest first)",
+  "spotsShowMap": "Show map"
 }

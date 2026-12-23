@@ -4,8 +4,10 @@ import { redirect } from 'next/navigation';
 import { after } from 'next/server';
 import { createCode, demoCodes, getCitizen, redeemCode, toPhone } from '@/lib/auth/citizen';
 import { setSessionCookies } from '@/lib/auth/cookies';
+import { pruneExpiredSignInFailures } from '@/lib/auth/password';
 import { createSession } from '@/lib/auth/session';
 import { clientAddress } from '@/lib/auth/staff';
+import { runInBg } from '@/lib/bg';
 import { fileComplaint, MAX_PHOTOS, processComplaintIntake, wardAt } from '@/lib/complaints';
 import { db } from '@/lib/db';
 import { parsePhotoUploads } from '@/lib/photos';
@@ -16,10 +18,10 @@ export type CodeState = {
   error?: 'badPhone' | 'badCode' | 'codeWait' | 'tooMany' | 'codeOff';
 };
 
-/** Checks failed citizen OTP attempts per network address (pruning expired entries). */
+/** Checks failed citizen OTP attempts per network address (throttled pruning of expired entries). */
 async function isCitizenAddressLimited(address: string, limit = 20) {
   const sql = db();
-  await sql`DELETE FROM sign_in_failures WHERE at < now() - interval '15 minutes'`;
+  pruneExpiredSignInFailures();
   const [{ count }] = await sql<{ count: number }[]>`
     SELECT count(*)::int AS count FROM sign_in_failures
      WHERE address = ${'citizen:' + address} AND at > now() - interval '15 minutes'`;
@@ -48,7 +50,7 @@ export async function citizenSignIn(previous: CodeState, form: FormData): Promis
     await recordCitizenFailure(address);
     return { phone, ...(redeemed.dead ? {} : { code: previous.code }), error: 'badCode' };
   }
-  await setSessionCookies(await createSession(redeemed.userId, address));
+  await setSessionCookies(await createSession(redeemed.userId, address, 'citizen'));
   redirect('/report');
 }
 
@@ -83,6 +85,6 @@ export async function submitComplaint(_: ReportState, form: FormData): Promise<R
   });
   if (!filed) return { error: 'dailyLimit' };
   // Runs after the reply is sent, so the citizen does not wait for the model.
-  after(() => processComplaintIntake(filed.id));
+  after(() => runInBg(() => processComplaintIntake(filed.id)));
   redirect(`/report/done?n=${filed.trackingNumber}`);
 }

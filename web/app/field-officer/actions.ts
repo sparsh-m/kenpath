@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { after } from 'next/server';
 import { clientAddress, requireRole } from '@/lib/auth/staff';
+import { runInBg } from '@/lib/bg';
 import { completeCase, type CompletionError } from '@/lib/completions';
 import { getI18n } from '@/lib/i18n';
 import {
@@ -103,7 +104,7 @@ export async function inspect(_: InspectionFormState, form: FormData): Promise<I
   revalidatePath('/field-officer');
   revalidatePath(`/field-officer/${caseId}`);
   if (submit) {
-    after(() => summarizeWardCase(caseId, 'mr'));
+    after(() => runInBg(() => summarizeWardCase(caseId, 'mr')));
     revalidatePath('/complaint-officer');
     revalidatePath('/ward-officer');
     revalidatePath(`/ward-officer/${caseId}`);

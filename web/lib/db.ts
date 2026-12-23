@@ -1,16 +1,29 @@
 import postgres from 'postgres';
+import { isInBg } from '@/lib/bg';
 
 const globalForDb = globalThis as unknown as {
   sql?: postgres.Sql;
+  bgSql?: postgres.Sql;
   auditorSql?: postgres.Sql;
   qaSql?: postgres.Sql;
 };
 
 const poolMax = Number(process.env.DB_POOL_MAX);
-const appMax = Number.isFinite(poolMax) && poolMax >= 2 ? poolMax : 15;
+const appMax = Number.isFinite(poolMax) && poolMax >= 2 ? Math.floor(poolMax) : 20;
+
+const bgPoolMax = Number(process.env.BG_POOL_MAX);
+const bgMax = Number.isFinite(bgPoolMax) && bgPoolMax >= 1 ? Math.floor(bgPoolMax) : 4;
+
+/** Isolated pool for bounded background work (`runInBg()` / `after()`). */
+export function bgDb() {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error('DATABASE_URL is not set');
+  return (globalForDb.bgSql ??= postgres(url, { max: bgMax, idle_timeout: 20, connect_timeout: 10 }));
+}
 
 /** Created on first use, so the app can be built without a database. */
 export function db() {
+  if (isInBg()) return bgDb();
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('DATABASE_URL is not set');
   return (globalForDb.sql ??= postgres(url, { max: appMax, idle_timeout: 20, connect_timeout: 10 }));

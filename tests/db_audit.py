@@ -191,27 +191,35 @@ def test_category_a_migrations():
         check(db_psql(SCRATCH_PORT, SCRATCH_DB, 'postgres', 'SELECT 1') == '1',
               'Category A: ephemeral scratch PostgreSQL cluster started')
 
-        # 1. Fresh 001 -> 023 up
+        migration_files = sorted((ROOT / 'db' / 'migrations').glob('*.sql'))
+        total_migs = len(migration_files)
+        latest_ver = migration_files[-1].name.split('_', 1)[0]
+        migs_through_010 = sum(1 for p in migration_files if p.name.split('_', 1)[0] <= '010')
+        steps_to_010 = total_migs - migs_through_010
+
+        # 1. Fresh 001 -> latest up
         dbmate('up')
         count_up = db_psql(SCRATCH_PORT, SCRATCH_DB, 'postgres', 'SELECT count(*) FROM schema_migrations')
-        check(count_up == '22', f'Category A: fresh 001->023 applied all 22 migrations (got {count_up})')
+        check(count_up == str(total_migs),
+              f'Category A: fresh 001->{latest_ver} applied all {total_migs} migrations (got {count_up})')
 
-        # 2. Partial rollback 023 -> 010 (13 steps down) -> 023
-        for _ in range(13):
+        # 2. Partial rollback latest -> 010 -> latest
+        for _ in range(steps_to_010):
             dbmate('down')
         mid_count = db_psql(SCRATCH_PORT, SCRATCH_DB, 'postgres', 'SELECT count(*) FROM schema_migrations')
         mid_max = db_psql(SCRATCH_PORT, SCRATCH_DB, 'postgres', 'SELECT max(version) FROM schema_migrations')
         qa_role_exists = db_psql(SCRATCH_PORT, SCRATCH_DB, 'postgres',
                                  "SELECT count(*) FROM pg_roles WHERE rolname = 'wardpravah_qa'")
-        check(mid_count == '9' and mid_max == '010' and qa_role_exists == '0',
-              f'Category A: partial rollback 023->010 cleanly reverted 011..023 (count={mid_count}, max={mid_max})')
+        check(mid_count == str(migs_through_010) and mid_max == '010' and qa_role_exists == '0',
+              f'Category A: partial rollback {latest_ver}->010 cleanly reverted 011..{latest_ver} (count={mid_count}, max={mid_max})')
 
         dbmate('up')
         reup_count = db_psql(SCRATCH_PORT, SCRATCH_DB, 'postgres', 'SELECT count(*) FROM schema_migrations')
-        check(reup_count == '22', f'Category A: partial re-apply 010->023 restored 22 migrations (got {reup_count})')
+        check(reup_count == str(total_migs),
+              f'Category A: partial re-apply 010->{latest_ver} restored {total_migs} migrations (got {reup_count})')
 
-        # 3. Full rollback 023 -> 001 (22 steps down) -> 023
-        for _ in range(22):
+        # 3. Full rollback latest -> 001 -> latest
+        for _ in range(total_migs):
             dbmate('down')
         zero_count = db_psql(SCRATCH_PORT, SCRATCH_DB, 'postgres', 'SELECT count(*) FROM schema_migrations')
         rem_tables = db_psql(
@@ -224,11 +232,12 @@ def test_category_a_migrations():
             "SELECT count(*) FROM pg_roles WHERE rolname IN ('wardpravah_app', 'auditor', 'wardpravah_qa')",
         )
         check(zero_count == '0' and rem_tables == '0' and rem_roles == '0',
-              'Category A: full rollback 023->001 removed all app tables, migrations, and roles')
+              f'Category A: full rollback {latest_ver}->001 removed all app tables, migrations, and roles')
 
         dbmate('up')
         final_count = db_psql(SCRATCH_PORT, SCRATCH_DB, 'postgres', 'SELECT count(*) FROM schema_migrations')
-        check(final_count == '22', f'Category A: full re-apply 001->023 restored 22 migrations (got {final_count})')
+        check(final_count == str(total_migs),
+              f'Category A: full re-apply 001->{latest_ver} restored {total_migs} migrations (got {final_count})')
 
         # 4. Exact schema contract & catalog parity against main wardpravah DB
         for section, query in CATALOG_SNAPSHOT_QUERIES.items():

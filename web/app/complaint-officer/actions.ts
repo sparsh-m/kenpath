@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import { after } from 'next/server';
 import { toPhone } from '@/lib/auth/citizen';
 import { clientAddress, requireRole } from '@/lib/auth/staff';
+import { runInBg } from '@/lib/bg';
 import * as cases from '@/lib/cases';
 import { fileComplaint, MAX_PHOTOS, processComplaintIntake, wardAt } from '@/lib/complaints';
 import { parsePhotoUploads } from '@/lib/photos';
@@ -32,7 +33,7 @@ export async function assign(_: CaseState, form: FormData): Promise<CaseState> {
   };
   const res = await cases.assignCase(staff, caseId, assignment, await clientAddress());
   if (res.ok && res.typeChanged) {
-    after(() => matchComplaintRules(caseId));
+    after(() => runInBg(() => matchComplaintRules(caseId)));
   }
   return done(res.ok);
 }
@@ -121,6 +122,6 @@ export async function register(_: RegisterState, form: FormData): Promise<Regist
     photos,
     address: await clientAddress(),
   });
-  after(() => processComplaintIntake(filed!.id));
+  after(() => runInBg(() => processComplaintIntake(filed!.id)));
   redirect(`/complaint-officer?registered=${filed!.trackingNumber}`);
 }

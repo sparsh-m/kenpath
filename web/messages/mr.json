@@ -501,5 +501,6 @@
   "submittingCompletion": "सादर करत आहे…",
   "pageOfTotal": "पृष्ठ {page} / {total} ({n} प्रकरणे)",
   "spotsShowingTop": "एकूण {total} ठिकाणांपैकी शीर्ष {shown} ठिकाणे दाखवली आहेत",
-  "spotsCasesShowingTop": "एकूण {total} तक्रारींपैकी {shown} तक्रारी दाखवल्या आहेत (सक्रिय व नवीन प्रथम)"
+  "spotsCasesShowingTop": "एकूण {total} तक्रारींपैकी {shown} तक्रारी दाखवल्या आहेत (सक्रिय व नवीन प्रथम)",
+  "spotsShowMap": "नकाशा पहा"
 }

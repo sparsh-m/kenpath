@@ -1,9 +1,8 @@
 import Link from 'next/link';
 import { requireRole } from '@/lib/auth/staff';
-import { db } from '@/lib/db';
 import { getI18n } from '@/lib/i18n';
+import { getComplaintTypes, getDepartments, getWards } from '@/lib/ref-cache';
 import { listRepeatSpots, SPOT_WINDOWS, type SpotWindow } from '@/lib/spots';
-import { button } from '../../ui';
 import { WardNav } from '../ward-nav';
 import { SpotsMap } from './spots-map';
 
@@ -27,12 +26,11 @@ export default async function WardSpotsPage({
       : '90d';
 
   const wards = staff.wards.map((w) => w.code);
-  const sql = db();
   const [spotList, types, departments, wardRows] = await Promise.all([
     listRepeatSpots(wards, win),
-    sql<{ code: string; name: string }[]>`SELECT code, name FROM complaint_types`,
-    sql<{ code: string; name: string }[]>`SELECT code, name FROM departments`,
-    sql<{ code: string; name: string }[]>`SELECT code, name FROM wards`,
+    getComplaintTypes(),
+    getDepartments(),
+    getWards(),
   ]);
 
   const { spots, totalSpots, activeSpots, totalComplaintsInSpots } = spotList;
@@ -116,7 +114,7 @@ export default async function WardSpotsPage({
           </p>
         )}
 
-        {spots.length > 0 && <SpotsMap spots={mapPins} failed={t('mapFailed')} />}
+        {spots.length > 0 && <SpotsMap spots={mapPins} failed={t('mapFailed')} showLabel={t('spotsShowMap')} />}
 
         {spots.length === 0 ? (
           <p className="rounded-xl border border-slate-200 bg-white p-4 text-slate-600">{t('spotsEmpty')}</p>
@@ -200,13 +198,6 @@ export default async function WardSpotsPage({
                             {c.description && <p className="line-clamp-1 text-xs text-slate-600">{c.description}</p>}
                             <p className="text-xs text-slate-500">{time.format(c.created_at)}</p>
                           </div>
-                          <Link
-                            href={`/ward-officer/${c.id}`}
-                            prefetch={false}
-                            className={`${button} flex items-center text-sm`}
-                          >
-                            {t('viewCase')}
-                          </Link>
                         </li>
                       ))}
                     </ul>
