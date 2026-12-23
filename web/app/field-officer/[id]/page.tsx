@@ -6,11 +6,13 @@ import { formatTimeLeft } from '@/lib/deadlines';
 import { formatCaseHistory, getCaseHistoryRows } from '@/lib/history';
 import { getI18n } from '@/lib/i18n';
 import { getFieldCase } from '@/lib/inspections';
+import { formatPriorityBadge } from '@/lib/priority';
 import { CaseHistory } from '../../case-history';
 import { PointMap } from '../../complaint-officer/point-map';
+import { PriorityFacts, PriorityOverrideForm, type PriorityPanelLabels } from '../../priority-panel';
 import { CompletionForm } from './completion-form';
 import { InspectionForm, ReturnForm } from './inspection-form';
-import { removePhoto } from '../actions';
+import { overridePriority, removePhoto } from '../actions';
 
 export default async function FieldCasePage({ params }: { params: Promise<{ id: string }> }) {
   const staff = await requireRole('field_officer');
@@ -67,6 +69,13 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
 
   const timeLeft =
     c.status !== 'rejected' && c.status !== 'closed' ? formatTimeLeft(c.time_left_seconds, c.overdue, t as never) : null;
+  const priority = formatPriorityBadge(c, t as never);
+  const priorityLabelKeys = [
+    'priorityFactsHeading', 'repeatSpotCount', 'duplicateReportsCount', 'priorityOverrideHeading',
+    'priorityOverrideSelect', 'priorityUseCalculated', 'priorityReason', 'priorityUpdateAction',
+    'priorityUpdated', 'caseInvalid', 'low', 'medium', 'high',
+  ] as const;
+  const priorityLabels = Object.fromEntries(priorityLabelKeys.map((k) => [k, t(k)])) as PriorityPanelLabels;
 
   const backHref =
     c.status === 'inspected'
@@ -86,6 +95,7 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
       <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {c.overdue && <span className="rounded-full bg-red-600 px-2.5 py-0.5 font-semibold text-white">{t('overdue')}</span>}
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">{priority.label}</span>
           <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">{c.tracking_number}</span>
           <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">{t(c.source)}</span>
           {c.status !== 'assigned' && (
@@ -101,6 +111,12 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
             {[timeLeft, `${t('deadline')}: ${time.format(c.deadline_at)}`].filter(Boolean).join(' · ')}
           </p>
         )}
+        <PriorityFacts
+          repeatCount={c.repeat_count}
+          duplicateCount={c.duplicate_count}
+          overrideReason={c.priority_override_reason}
+          labels={priorityLabels}
+        />
         {(c.caller_name || c.phone) && <p className="text-sm">{[c.caller_name, c.phone].filter(Boolean).join(' · ')}</p>}
         {c.accuracy_m !== null && <p className="text-sm text-slate-600">{t('accuracy', { n: c.accuracy_m })}</p>}
         {c.description && <p className="whitespace-pre-line">{c.description}</p>}
@@ -117,6 +133,15 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
         )}
 
         <PointMap lng={c.lng} lat={c.lat} failed={t('mapFailed')} />
+        {(c.status === 'assigned' || c.status === 'approved') && (
+          <PriorityOverrideForm
+            caseId={c.id}
+            currentOverride={c.priority_override}
+            currentReason={c.priority_override_reason}
+            action={overridePriority}
+            labels={priorityLabels}
+          />
+        )}
       </section>
 
       {c.status === 'assigned' ? (

@@ -5,9 +5,12 @@ import { db } from '@/lib/db';
 import { formatTimeLeft } from '@/lib/deadlines';
 import { formatCaseHistory, getCaseHistoryRows } from '@/lib/history';
 import { getI18n } from '@/lib/i18n';
+import { formatPriorityBadge } from '@/lib/priority';
 import { getWardCase } from '@/lib/ward';
 import { CaseHistory } from '../../case-history';
 import { PointMap } from '../../complaint-officer/point-map';
+import { PriorityFacts, PriorityOverrideForm, type PriorityPanelLabels } from '../../priority-panel';
+import { overridePriority } from '../actions';
 import { FlaggedDecisionForms, InspectedDecisionForms } from './decision-form';
 
 export default async function WardCasePage({ params }: { params: Promise<{ id: string }> }) {
@@ -44,6 +47,13 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
 
   const timeLeft =
     c.status !== 'rejected' && c.status !== 'closed' ? formatTimeLeft(c.time_left_seconds, c.overdue, t as never) : null;
+  const priority = formatPriorityBadge(c, t as never);
+  const priorityLabelKeys = [
+    'priorityFactsHeading', 'repeatSpotCount', 'duplicateReportsCount', 'priorityOverrideHeading',
+    'priorityOverrideSelect', 'priorityUseCalculated', 'priorityReason', 'priorityUpdateAction',
+    'priorityUpdated', 'caseInvalid', 'low', 'medium', 'high',
+  ] as const;
+  const priorityLabels = Object.fromEntries(priorityLabelKeys.map((k) => [k, t(k)])) as PriorityPanelLabels;
 
   const title = c.type
     ? (typeMap.get(c.type) ?? c.type)
@@ -107,6 +117,7 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
           {c.overdue && (
             <span className="rounded-full bg-red-600 px-2.5 py-0.5 font-semibold text-white">{t('overdue')}</span>
           )}
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">{priority.label}</span>
           <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">{c.tracking_number}</span>
           <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">{t(c.source)}</span>
           <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">{t(`status_${c.status}` as never)}</span>
@@ -127,6 +138,12 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
             {[timeLeft, `${t('deadline')}: ${time.format(c.deadline_at)}`].filter(Boolean).join(' · ')}
           </p>
         )}
+        <PriorityFacts
+          repeatCount={c.repeat_count}
+          duplicateCount={c.duplicate_count}
+          overrideReason={c.priority_override_reason}
+          labels={priorityLabels}
+        />
         {(c.caller_name || c.phone) && <p className="text-sm">{[c.caller_name, c.phone].filter(Boolean).join(' · ')}</p>}
         {c.accuracy_m !== null && <p className="text-sm text-slate-600">{t('accuracy', { n: c.accuracy_m })}</p>}
         {c.description && <p className="whitespace-pre-line">{c.description}</p>}
@@ -143,6 +160,15 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
         )}
 
         <PointMap lng={c.lng} lat={c.lat} failed={t('mapFailed')} />
+        {(c.status === 'inspected' || c.status === 'flagged') && (
+          <PriorityOverrideForm
+            caseId={c.id}
+            currentOverride={c.priority_override}
+            currentReason={c.priority_override_reason}
+            action={overridePriority}
+            labels={priorityLabels}
+          />
+        )}
       </section>
 
       {c.flag_reason && (

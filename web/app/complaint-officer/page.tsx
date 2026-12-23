@@ -1,10 +1,11 @@
 import Link from 'next/link';
 import { requireRole } from '@/lib/auth/staff';
-import { countCases, EMERGENCY_SERVICES, FLAG_REASONS, listCases, officersFor, SEVERITIES, TABS, type CaseRow, type Tab } from '@/lib/cases';
+import { countCases, EMERGENCY_SERVICES, FLAG_REASONS, listCases, officersFor, SEVERITIES, TABS, type Tab } from '@/lib/cases';
 import { db } from '@/lib/db';
 import { formatTimeLeft } from '@/lib/deadlines';
 import { formatCaseHistory, getCaseHistoryRows } from '@/lib/history';
 import { getI18n } from '@/lib/i18n';
+import { formatPriorityBadge } from '@/lib/priority';
 import { button } from '../ui';
 import { Deck, type Card } from './deck';
 
@@ -20,7 +21,8 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
   const [rows, counts, types, allDepartments, wardRows] = await Promise.all([
     listCases(wards, tab),
     countCases(wards),
-    sql<{ code: string; name: string; department: string }[]>`SELECT code, name, department FROM complaint_types ORDER BY code`,
+    sql<{ code: string; name: string; department: string; deadline_hours: number }[]>`
+      SELECT code, name, department, deadline_hours FROM complaint_types ORDER BY code`,
     sql<{ code: string; name: string; outside_agency: boolean }[]>`SELECT code, name, outside_agency FROM departments ORDER BY code`,
     sql<{ code: string; name: string }[]>`SELECT code, name FROM wards`,
   ]);
@@ -34,14 +36,9 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
   const deptName = new Map(allDepartments.map((d) => [d.code, name('departments', d.code, d.name)]));
   const wardName = new Map(wardRows.map((w) => [w.code, name('wards', w.code, w.name)]));
   const departmentOfType = Object.fromEntries(types.map((x) => [x.code, x.department]));
+  const deadlineOfType = Object.fromEntries(types.map((x) => [x.code, x.deadline_hours]));
   // Digits stay 0-9 in Marathi as well.
   const time = new Intl.DateTimeFormat(lang === 'mr' ? 'mr-IN-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
-
-  const urgency = (r: CaseRow): Card['urgency'] => {
-    if (r.urgency === null) return { level: null, label: t('notRated') };
-    const level = r.urgency >= 0.67 ? 'high' : r.urgency >= 0.34 ? 'medium' : 'low';
-    return { level, label: `${t('urgency')}: ${t(level)}${r.urgency_model === 'demo' ? ` (${t('demoValue')})` : ''}` };
-  };
 
   const cards: Card[] = rows.map((r) => {
     const showDeadline = Boolean(r.deadline_at && r.status !== 'rejected' && r.status !== 'closed');
@@ -54,12 +51,18 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
       title: r.type ? typeName.get(r.type)! : r.suggested_type ? `${t('suggested')}: ${typeName.get(r.suggested_type)}` : t('typeNotKnown'),
       ward: wardName.get(r.ward)!,
       filed: time.format(r.created_at),
-      urgency: urgency(r),
+      urgency: formatPriorityBadge(r, t as never),
       overdue: r.overdue,
       deadlineText: showDeadline && r.deadline_at ? `${t('deadline')}: ${time.format(r.deadline_at)}` : null,
       timeLeftText: showDeadline ? formatTimeLeft(r.time_left_seconds, r.overdue, t as never) : null,
+      repeatCount: r.repeat_count,
+      duplicateCount: r.duplicate_count,
+      priorityOverride: r.priority_override,
+      priorityOverrideReason: r.priority_override_reason,
+      canOverridePriority: tab === 'queue' || tab === 'held',
       source: t(r.source),
       description: r.description,
+      descriptionEn: r.description_en && r.description_en !== r.description ? r.description_en : null,
       contact: r.phone || r.caller_name ? [r.caller_name, r.phone].filter(Boolean).join(' · ') : null,
       facts: (() => {
         const lastReturn = [...(historyByTarget[r.tracking_number] ?? [])]
@@ -86,7 +89,9 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
           ? {
               type: r.suggested_type ?? '',
               severity: r.suggested_severity ?? '',
+              suggestedDeadlineUrgent: r.suggested_deadline_urgent,
               department: departmentOfType,
+              typeDeadlines: deadlineOfType,
               officers: (officers[r.id] ?? []).map((o) => ({
                 id: o.id,
                 department: o.department,
@@ -130,7 +135,11 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
   const labelKeys = ['previous', 'next', 'details', 'photo', 'noPhoto', 'mapFailed', 'type', 'chooseType', 'department', 'severity',
     'fieldOfficer', 'noOfficer', 'assign', 'holdCase', 'holdReason', 'resume', 'flagCase', 'flagReason', 'flagNote', 'caseInvalid',
     'reasonNeeded', 'caseHistory', 'overdue', 'aiEmergencyBadge', 'aiOtherAgencyBadge', 'aiEmergencyHeading', 'aiOtherAgencyHeading',
-    'aiDuplicatesHeading', 'prefillFlag', 'emergencyReferralHeading', 'emergencyService', 'emergencyNote', 'referEmergencyAction'] as const;
+    'aiDuplicatesHeading', 'prefillFlag', 'emergencyReferralHeading', 'emergencyService', 'emergencyNote', 'referEmergencyAction',
+    'priorityFactsHeading', 'repeatSpotCount', 'duplicateReportsCount', 'priorityOverrideHeading', 'priorityOverrideSelect',
+    'priorityUseCalculated', 'priorityReason', 'priorityUpdateAction', 'priorityUpdated', 'low', 'medium', 'high',
+    'urgentHalfDeadlineLabel', 'urgentDeadlinePreview', 'aiSuggestedUrgentDeadline', 'aiSuggestedNormalDeadline',
+    'translatedDescriptionHeading'] as const;
 
   return (
     <>

@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { clientAddress, requireRole } from '@/lib/auth/staff';
+import { overrideCasePriority, type PriorityFormState } from '@/lib/priority';
 import {
   approveWardCase,
   closeFlaggedCase,
@@ -95,4 +96,21 @@ export async function returnFlagged(_: WardFormState, form: FormData): Promise<W
   revalidatePath(`/ward-officer/${caseId}`);
   revalidatePath('/complaint-officer');
   redirect(`/ward-officer?tab=flagged&routed=${res.trackingNumber}`);
+}
+
+export async function overridePriority(_: PriorityFormState, form: FormData): Promise<PriorityFormState> {
+  const staff = await requireRole('ward_officer');
+  const caseId = text(form, 'id');
+  const ok = await overrideCasePriority(
+    staff,
+    caseId,
+    text(form, 'priority'),
+    text(form, 'priorityReason'),
+    await clientAddress(),
+  );
+  revalidatePath('/ward-officer');
+  revalidatePath(`/ward-officer/${caseId}`);
+  revalidatePath('/field-officer');
+  revalidatePath('/complaint-officer');
+  return ok ? { saved: true } : { error: 'caseInvalid' };
 }

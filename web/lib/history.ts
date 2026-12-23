@@ -47,6 +47,7 @@ function str(v: unknown): string | null {
 export function formatCaseHistory(rows: CaseHistoryRow[], ctx: FormatCtx): HistoryItem[] {
   let suggestedType: string | null = null;
   let suggestedSeverity: string | null = null;
+  let suggestedDeadlineUrgent: boolean | null = null;
 
   return rows.map((r) => {
     const n = r.new_value ?? {};
@@ -56,13 +57,22 @@ export function formatCaseHistory(rows: CaseHistoryRow[], ctx: FormatCtx): Histo
     if (r.action === 'type_suggested') {
       suggestedType = str(n.type);
       suggestedSeverity = str(n.severity);
+      suggestedDeadlineUrgent = typeof n.deadline_urgent === 'boolean' ? n.deadline_urgent : null;
       if (suggestedType) details.push(`${ctx.t('type' as never)}: ${ctx.typeName(suggestedType)}`);
       if (suggestedSeverity) details.push(`${ctx.t('severity' as never)}: ${ctx.t(suggestedSeverity as never)}`);
+      if (suggestedDeadlineUrgent !== null) {
+        details.push(
+          `${ctx.t('deadline' as never)}: ${ctx.t((suggestedDeadlineUrgent ? 'urgentDeadline' : 'normalDeadline') as never)}`,
+        );
+      }
     } else if (r.action === 'case_assigned') {
       const assignedType = str(n.type);
       const assignedDept = str(n.department);
       const assignedSev = str(n.severity);
       const assignedOfficer = str(n.officer);
+      const suggestedUrgent =
+        typeof n.suggested_deadline_urgent === 'boolean' ? n.suggested_deadline_urgent : suggestedDeadlineUrgent;
+      const assignedUrgent = n.deadline_urgent === true;
       if (assignedType) {
         const aiNote =
           suggestedType === null
@@ -84,8 +94,14 @@ export function formatCaseHistory(rows: CaseHistoryRow[], ctx: FormatCtx): Histo
       }
       if (assignedOfficer) details.push(`${ctx.t('fieldOfficer' as never)}: ${assignedOfficer}`);
       if (typeof n.deadline_hours === 'number') {
-        const urgentNote = n.deadline_urgent === true ? ` (${ctx.t('urgentDeadline' as never)})` : '';
-        details.push(`${ctx.t('deadline' as never)}: ${ctx.t('hours' as never, { n: n.deadline_hours })}${urgentNote}`);
+        const modeLabel = assignedUrgent ? ctx.t('urgentDeadline' as never) : ctx.t('normalDeadline' as never);
+        const dlAiNote =
+          suggestedUrgent === null
+            ? ''
+            : assignedUrgent === suggestedUrgent
+              ? ` · ${ctx.t('aiKept' as never)}`
+              : ` · ${ctx.t('aiChanged' as never, { from: ctx.t((suggestedUrgent ? 'urgentDeadline' : 'normalDeadline') as never) })}`;
+        details.push(`${ctx.t('deadline' as never)}: ${ctx.t('hours' as never, { n: n.deadline_hours })} (${modeLabel}${dlAiNote})`);
       }
     } else if (r.action === 'inspection_submitted') {
       const oldSev = str(o.severity);
@@ -177,6 +193,14 @@ export function formatCaseHistory(rows: CaseHistoryRow[], ctx: FormatCtx): Histo
       }
       const statusAtBreach = str(n.status);
       if (statusAtBreach) details.push(ctx.t(`status_${statusAtBreach}` as never));
+    } else if (r.action === 'priority_overridden') {
+      const oldP = str(o.priority);
+      const newP = str(n.priority);
+      const reason = str(n.reason);
+      const fromText = oldP ? ctx.t(oldP as never) : ctx.t('priorityCalculated' as never);
+      const toText = newP ? ctx.t(newP as never) : ctx.t('priorityCalculated' as never);
+      details.push(`${ctx.t('priorityLabel' as never)}: ${fromText} → ${toText}`);
+      if (reason) details.push(`${ctx.t('decisionReason' as never)}: ${reason}`);
     }
 
     return {

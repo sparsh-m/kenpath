@@ -32,6 +32,7 @@ export type CaseRow = {
   status: string;
   source: 'online' | 'walk_in' | 'phone';
   description: string | null;
+  description_en: string | null;
   ward: string;
   lng: number;
   lat: number;
@@ -42,8 +43,14 @@ export type CaseRow = {
   suggestion: string;
   suggested_type: string | null;
   suggested_severity: (typeof SEVERITIES)[number] | null;
+  suggested_deadline_urgent: boolean | null;
   urgency: number | null;
   urgency_model: string | null;
+  priority_score: number;
+  priority_override: (typeof SEVERITIES)[number] | null;
+  priority_override_reason: string | null;
+  repeat_count: number;
+  duplicate_count: number;
   type: string | null;
   severity: string | null;
   officer: string | null;
@@ -72,14 +79,17 @@ export type CaseRow = {
   photos: string[];
 };
 
-/** Most urgent first by the model's rating; unrated cases follow, oldest first. */
+/** Most urgent first by combined priority score (AI15, D60); unrated cases follow, ordered by DB facts. */
 export async function listCases(wards: string[], tab: Tab) {
   const sql = db();
   const rows = await sql<Omit<CaseRow, 'duplicate_candidates'>[]>`
-    SELECT c.id, c.tracking_number, c.status, c.source, c.description, c.ward::text AS ward,
+    SELECT c.id, c.tracking_number, c.status, c.source, c.description, c.description_en, c.ward::text AS ward,
            ST_X(c.location) AS lng, ST_Y(c.location) AS lat, c.accuracy_m, c.created_at,
            coalesce(c.caller_phone, u.whatsapp_number) AS phone, c.caller_name,
-           c.suggestion, c.suggested_type, c.suggested_severity, c.urgency, c.urgency_model,
+           c.suggestion, c.suggested_type, c.suggested_severity, c.suggested_deadline_urgent,
+           c.urgency, c.urgency_model,
+           prio.priority_score, c.priority_override::text AS priority_override, c.priority_override_reason,
+           counts.repeat_count, counts.duplicate_count,
            c.type, c.severity, o.staff_id || ' · ' || o.name AS officer,
            c.deadline_at, c.deadline_hours, c.deadline_urgent, c.overdue_at,
            (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
@@ -91,12 +101,21 @@ export async function listCases(wards: string[], tab: Tab) {
            CASE WHEN er.id IS NOT NULL THEN er.staff_id || ' · ' || er.name ELSE NULL END AS emergency_referred_by_label,
            ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
       FROM complaints c
+      CROSS JOIN LATERAL (
+        SELECT case_spot_repeat_count(c.id, c.ward, c.location, c.created_at) AS repeat_count,
+               case_duplicate_count(c.id) AS duplicate_count
+      ) counts
+      CROSS JOIN LATERAL (
+        SELECT case_priority_score(c.urgency, c.priority_override, c.status, c.deadline_at, c.deadline_hours, counts.repeat_count, counts.duplicate_count) AS priority_score
+      ) prio
       LEFT JOIN users u ON u.id = c.citizen_id
       LEFT JOIN users o ON o.id = c.officer_id
       LEFT JOIN users er ON er.id = c.emergency_referred_by
      WHERE c.ward::text = ANY(${wards}) AND c.status::text = ANY(${[...TABS[tab]]})
      ORDER BY (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) DESC,
-              c.urgency DESC NULLS LAST,
+              CASE c.priority_override WHEN 'high' THEN 2 WHEN 'low' THEN 0 ELSE 1 END DESC,
+              (c.urgency IS NOT NULL OR c.priority_override IS NOT NULL) DESC,
+              prio.priority_score DESC,
               c.deadline_at ASC NULLS LAST,
               c.created_at ASC
      LIMIT 50`;
@@ -168,6 +187,7 @@ type Locked = {
   created_at: Date;
   ai_emergency: boolean;
   ai_other_agency: boolean;
+  suggested_deadline_urgent: boolean | null;
 };
 
 /** Runs `change` on a case in the officer's wards, if it is in one of the `from` states. */
@@ -175,7 +195,7 @@ function onCase(actor: Actor, caseId: string, from: readonly string[], change: (
   if (!/^\d+$/.test(caseId)) return Promise.resolve(false);
   return transaction(async (sql) => {
     const [c] = await sql<Locked[]>`
-      SELECT tracking_number, status, ward::text AS ward, created_at, ai_emergency, ai_other_agency FROM complaints
+      SELECT tracking_number, status, ward::text AS ward, created_at, ai_emergency, ai_other_agency, suggested_deadline_urgent FROM complaints
        WHERE id = ${caseId} AND ward::text = ANY(${actor.wards.map((w) => w.code)}) FOR UPDATE`;
     return c && from.includes(c.status) ? change(sql, c) : false;
   });
@@ -219,6 +239,7 @@ export function assignCase(actor: Actor, caseId: string, a: Assignment, address:
         officer: officer.staff_id,
         deadline_hours: effectiveHours,
         ...(deadlineUrgent && { deadline_urgent: true }),
+        ...(c.suggested_deadline_urgent !== null && { suggested_deadline_urgent: c.suggested_deadline_urgent }),
       },
     });
     return true;

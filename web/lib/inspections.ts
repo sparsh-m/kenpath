@@ -26,6 +26,11 @@ export type FieldCaseSummary = {
   completion_proof: 'photo' | 'night_photo';
   urgency: number | null;
   urgency_model: string | null;
+  priority_score: number;
+  priority_override: (typeof SEVERITIES)[number] | null;
+  priority_override_reason: string | null;
+  repeat_count: number;
+  duplicate_count: number;
   created_at: Date;
   assigned_at: Date | null;
   deadline_at: Date | null;
@@ -96,7 +101,10 @@ export async function listFieldCases(officerId: string, wards: string[], tab: Fi
     SELECT c.id, c.tracking_number, c.status, c.description, c.ward::text AS ward,
            c.type::text AS type, c.department::text AS department, c.severity::text AS severity,
            coalesce(t.completion_proof::text, 'photo') AS completion_proof,
-           c.urgency, c.urgency_model, c.created_at, c.assigned_at, c.deadline_at,
+           c.urgency, c.urgency_model,
+           prio.priority_score, c.priority_override::text AS priority_override, c.priority_override_reason,
+           counts.repeat_count, counts.duplicate_count,
+           c.created_at, c.assigned_at, c.deadline_at,
            app.decided_at AS approved_at, c.closed_at,
            (c.status NOT IN ('closed', 'rejected') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
            case_time_left_seconds(c.status, c.deadline_at) AS time_left_seconds,
@@ -110,6 +118,13 @@ export async function listFieldCases(officerId: string, wards: string[], tab: Fi
               ORDER BY CASE kind WHEN 'completion' THEN 0 ELSE 1 END, created_at, id
            ) AS photos
       FROM complaints c
+      CROSS JOIN LATERAL (
+        SELECT case_spot_repeat_count(c.id, c.ward, c.location, c.created_at) AS repeat_count,
+               case_duplicate_count(c.id) AS duplicate_count
+      ) counts
+      CROSS JOIN LATERAL (
+        SELECT case_priority_score(c.urgency, c.priority_override, c.status, c.deadline_at, c.deadline_hours, counts.repeat_count, counts.duplicate_count) AS priority_score
+      ) prio
       LEFT JOIN complaint_types t ON t.code = c.type
       LEFT JOIN inspections draft ON draft.complaint_id = c.id AND draft.officer_id = ${officerId} AND draft.submitted_at IS NULL
       LEFT JOIN LATERAL (
@@ -126,7 +141,9 @@ export async function listFieldCases(officerId: string, wards: string[], tab: Fi
      ORDER BY (c.status NOT IN ('closed', 'rejected') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) DESC,
               CASE WHEN c.status = 'closed' THEN c.closed_at END DESC NULLS LAST,
               CASE WHEN c.status = 'inspected' THEN sub.submitted_at END DESC NULLS LAST,
-              c.urgency DESC NULLS LAST,
+              CASE c.priority_override WHEN 'high' THEN 2 WHEN 'low' THEN 0 ELSE 1 END DESC,
+              (c.urgency IS NOT NULL OR c.priority_override IS NOT NULL) DESC,
+              prio.priority_score DESC,
               c.deadline_at ASC NULLS LAST,
               c.assigned_at ASC NULLS LAST,
               c.created_at ASC
@@ -168,7 +185,10 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
     SELECT c.id, c.tracking_number, c.status, c.source, c.description, c.ward::text AS ward,
            c.type::text AS type, c.department::text AS department, c.severity::text AS severity,
            coalesce(t.completion_proof::text, 'photo') AS completion_proof,
-           c.urgency, c.urgency_model, ST_X(c.location) AS lng, ST_Y(c.location) AS lat, c.accuracy_m,
+           c.urgency, c.urgency_model,
+           prio.priority_score, c.priority_override::text AS priority_override, c.priority_override_reason,
+           counts.repeat_count, counts.duplicate_count,
+           ST_X(c.location) AS lng, ST_Y(c.location) AS lat, c.accuracy_m,
            c.created_at, c.assigned_at, c.deadline_at, c.closed_at,
            (c.status NOT IN ('closed', 'rejected') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
            case_time_left_seconds(c.status, c.deadline_at) AS time_left_seconds,
@@ -177,6 +197,13 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
            coalesce(c.checklist, '{}') AS checklist,
            ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
       FROM complaints c
+      CROSS JOIN LATERAL (
+        SELECT case_spot_repeat_count(c.id, c.ward, c.location, c.created_at) AS repeat_count,
+               case_duplicate_count(c.id) AS duplicate_count
+      ) counts
+      CROSS JOIN LATERAL (
+        SELECT case_priority_score(c.urgency, c.priority_override, c.status, c.deadline_at, c.deadline_hours, counts.repeat_count, counts.duplicate_count) AS priority_score
+      ) prio
       LEFT JOIN complaint_types t ON t.code = c.type
       LEFT JOIN users u ON u.id = c.citizen_id
      WHERE c.id = ${caseId} AND c.officer_id = ${officerId} AND c.ward::text = ANY(${wards})

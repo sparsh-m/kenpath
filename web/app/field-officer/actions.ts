@@ -6,6 +6,7 @@ import { clientAddress, requireRole } from '@/lib/auth/staff';
 import { completeCase, type CompletionError } from '@/lib/completions';
 import { deleteDraftPhoto, returnCase, saveOrSubmitInspection } from '@/lib/inspections';
 import { parsePhotoUploads } from '@/lib/photos';
+import { overrideCasePriority, type PriorityFormState } from '@/lib/priority';
 
 export type InspectionFormState = {
   error?: 'caseInvalid' | 'needPhoto' | 'needInspectionPhoto' | 'needReport' | 'tooManyPhotos' | 'invalidCost';
@@ -121,4 +122,21 @@ export async function complete(_: CompletionFormState, form: FormData): Promise<
   revalidatePath(`/ward-officer/${caseId}`);
   revalidatePath('/complaint-officer');
   redirect(`/field-officer?tab=approved&closed=${res.trackingNumber}`);
+}
+
+export async function overridePriority(_: PriorityFormState, form: FormData): Promise<PriorityFormState> {
+  const staff = await requireRole('field_officer');
+  const caseId = text(form, 'id');
+  const ok = await overrideCasePriority(
+    staff,
+    caseId,
+    text(form, 'priority'),
+    text(form, 'priorityReason'),
+    await clientAddress(),
+  );
+  revalidatePath('/field-officer');
+  revalidatePath(`/field-officer/${caseId}`);
+  revalidatePath('/ward-officer');
+  revalidatePath('/complaint-officer');
+  return ok ? { saved: true } : { error: 'caseInvalid' };
 }

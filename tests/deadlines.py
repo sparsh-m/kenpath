@@ -59,9 +59,9 @@ def main():
         act(co, 'queue', number, 'name="officer"', type='pothole', department='roads_traffic', severity=sev, officer=fo1_id)
 
     check(
-        case(due_assigned, 'deadline_hours, deadline_urgent, suggested_deadline_urgent IS NULL, case_time_left_seconds(status, deadline_at) > 0')
+        case(due_assigned, 'deadline_hours, deadline_urgent, suggested_deadline_urgent, case_time_left_seconds(status, deadline_at) > 0')
         == '48|f|t|t',
-        'assignCase snapshots deadline_hours, defaults deadline_urgent=false, and computes positive time_left',
+        'assignCase snapshots deadline_hours, defaults deadline_urgent=false when CO does not tick urgent despite AI suggestion, and computes positive time_left',
     )
     check(
         case(high_filed, 'deadline_hours IS NULL, case_time_left_seconds(status, deadline_at) IS NULL') == 't|t',

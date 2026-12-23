@@ -7,6 +7,7 @@ type Input = {
 
 const NONE = 'unclear';
 const SEVERITIES = ['low', 'medium', 'high'] as const;
+const DEADLINE_URGENCIES = ['normal', 'urgent'] as const;
 
 export async function suggestType({ description, photos, types }: Input) {
   const model = process.env.JEV_MODEL || 'typesafe/jev-1.16';
@@ -39,6 +40,14 @@ export async function suggestType({ description, photos, types }: Input) {
             high: 'A danger to people now: injury, disease or damage is likely',
           },
         },
+        deadline_urgency: {
+          type: 'choice',
+          instructions: 'Should this complaint receive an urgent half-length SLA deadline or the normal default deadline?',
+          criteria: {
+            normal: 'Standard response time is appropriate',
+            urgent: 'Immediate safety, health, or major disruption risk requiring half the normal deadline',
+          },
+        },
       },
     }),
   });
@@ -51,6 +60,7 @@ export async function suggestType({ description, photos, types }: Input) {
     answers?: {
       complaint_type?: { choice?: string; confidence?: number };
       severity?: { choice?: string; probabilities?: Record<string, number> };
+      deadline_urgency?: { choice?: string };
     };
   };
   const answer = result.answers?.complaint_type;
@@ -58,6 +68,8 @@ export async function suggestType({ description, photos, types }: Input) {
     throw new Error('the answer did not name a known option');
   }
   const severity = SEVERITIES.find((s) => s === result.answers?.severity?.choice) ?? null;
+  const deadlineChoice = DEADLINE_URGENCIES.find((d) => d === result.answers?.deadline_urgency?.choice);
+  const deadlineUrgent = deadlineChoice === undefined ? null : deadlineChoice === 'urgent';
   const p = result.answers?.severity?.probabilities;
   // Where the model puts its weight between low (0) and high (1).
   const urgency = p ? Math.min(1, Math.max(0, (p.medium ?? 0) * 0.5 + (p.high ?? 0))) : null;
@@ -66,6 +78,7 @@ export async function suggestType({ description, photos, types }: Input) {
     confidence: typeof answer.confidence === 'number' ? answer.confidence : null,
     severity,
     urgency,
+    deadlineUrgent,
     model: result.model ?? model,
   };
 }

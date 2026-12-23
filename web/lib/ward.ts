@@ -25,6 +25,11 @@ export type WardCaseSummary = {
   severity: (typeof SEVERITIES)[number] | null;
   urgency: number | null;
   urgency_model: string | null;
+  priority_score: number;
+  priority_override: (typeof SEVERITIES)[number] | null;
+  priority_override_reason: string | null;
+  repeat_count: number;
+  duplicate_count: number;
   created_at: Date;
   deadline_at: Date | null;
   overdue: boolean;
@@ -113,7 +118,10 @@ export async function listWardCases(wards: string[], tab: WardTab) {
     SELECT c.id, c.tracking_number, c.status, c.description, c.ward::text AS ward,
            c.type::text AS type, c.suggested_type::text AS suggested_type,
            c.department::text AS department, c.severity::text AS severity,
-           c.urgency, c.urgency_model, c.created_at, c.deadline_at,
+           c.urgency, c.urgency_model,
+           prio.priority_score, c.priority_override::text AS priority_override, c.priority_override_reason,
+           counts.repeat_count, counts.duplicate_count,
+           c.created_at, c.deadline_at,
            (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
            case_time_left_seconds(c.status, c.deadline_at) AS time_left_seconds,
            CASE WHEN o.id IS NOT NULL THEN o.staff_id || ' · ' || o.name ELSE NULL END AS officer,
@@ -127,6 +135,13 @@ export async function listWardCases(wards: string[], tab: WardTab) {
               ORDER BY CASE kind WHEN 'completion' THEN 0 WHEN 'complaint' THEN 1 ELSE 2 END, created_at, id
            ) AS photos
       FROM complaints c
+      CROSS JOIN LATERAL (
+        SELECT case_spot_repeat_count(c.id, c.ward, c.location, c.created_at) AS repeat_count,
+               case_duplicate_count(c.id) AS duplicate_count
+      ) counts
+      CROSS JOIN LATERAL (
+        SELECT case_priority_score(c.urgency, c.priority_override, c.status, c.deadline_at, c.deadline_hours, counts.repeat_count, counts.duplicate_count) AS priority_score
+      ) prio
       LEFT JOIN users o ON o.id = c.officer_id
       LEFT JOIN LATERAL (
         SELECT submitted_at FROM inspections
@@ -141,7 +156,9 @@ export async function listWardCases(wards: string[], tab: WardTab) {
      WHERE c.ward::text = ANY(${wards}) AND c.status::text = ANY(${[...WARD_TABS[tab]]})
      ORDER BY CASE WHEN ${tab} = 'decided' THEN coalesce(c.closed_at, rev.decided_at) END DESC NULLS LAST,
               (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) DESC,
-              c.urgency DESC NULLS LAST,
+              CASE c.priority_override WHEN 'high' THEN 2 WHEN 'low' THEN 0 ELSE 1 END DESC,
+              (c.urgency IS NOT NULL OR c.priority_override IS NOT NULL) DESC,
+              prio.priority_score DESC,
               c.deadline_at ASC NULLS LAST,
               sub.submitted_at ASC NULLS LAST,
               c.created_at ASC
@@ -171,7 +188,10 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
            c.type::text AS type, c.suggested_type::text AS suggested_type,
            c.department::text AS department, c.severity::text AS severity,
            t.completion_proof::text AS completion_proof,
-           c.urgency, c.urgency_model, ST_X(c.location) AS lng, ST_Y(c.location) AS lat, c.accuracy_m,
+           c.urgency, c.urgency_model,
+           prio.priority_score, c.priority_override::text AS priority_override, c.priority_override_reason,
+           counts.repeat_count, counts.duplicate_count,
+           ST_X(c.location) AS lng, ST_Y(c.location) AS lat, c.accuracy_m,
            c.created_at, c.deadline_at, c.closed_at,
            (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
            case_time_left_seconds(c.status, c.deadline_at) AS time_left_seconds,
@@ -186,6 +206,13 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
            coalesce(c.checklist, '{}') AS checklist,
            ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
       FROM complaints c
+      CROSS JOIN LATERAL (
+        SELECT case_spot_repeat_count(c.id, c.ward, c.location, c.created_at) AS repeat_count,
+               case_duplicate_count(c.id) AS duplicate_count
+      ) counts
+      CROSS JOIN LATERAL (
+        SELECT case_priority_score(c.urgency, c.priority_override, c.status, c.deadline_at, c.deadline_hours, counts.repeat_count, counts.duplicate_count) AS priority_score
+      ) prio
       LEFT JOIN complaint_types t ON t.code = c.type
       LEFT JOIN users u ON u.id = c.citizen_id
       LEFT JOIN users o ON o.id = c.officer_id

@@ -7,6 +7,7 @@ import { toPhone } from '@/lib/auth/citizen';
 import { clientAddress, requireRole } from '@/lib/auth/staff';
 import * as cases from '@/lib/cases';
 import { fileComplaint, MAX_PHOTOS, processComplaintIntake, toPhoto, wardAt } from '@/lib/complaints';
+import { overrideCasePriority, type PriorityFormState } from '@/lib/priority';
 
 export type CaseState = { error?: 'caseInvalid' | 'reasonNeeded' };
 
@@ -24,8 +25,24 @@ export async function assign(_: CaseState, form: FormData): Promise<CaseState> {
     department: text(form, 'department'),
     severity: text(form, 'severity'),
     officerId: text(form, 'officer'),
+    deadlineUrgent: form.get('deadlineUrgent') === '1' || form.get('deadlineUrgent') === 'on',
   };
   return done(await cases.assignCase(staff, text(form, 'id'), assignment, await clientAddress()));
+}
+
+export async function overridePriority(_: PriorityFormState, form: FormData): Promise<PriorityFormState> {
+  const staff = await requireRole('complaint_officer');
+  const ok = await overrideCasePriority(
+    staff,
+    text(form, 'id'),
+    text(form, 'priority'),
+    text(form, 'priorityReason'),
+    await clientAddress(),
+  );
+  revalidatePath('/complaint-officer');
+  revalidatePath('/field-officer');
+  revalidatePath('/ward-officer');
+  return ok ? { saved: true } : { error: 'caseInvalid' };
 }
 
 export async function hold(_: CaseState, form: FormData): Promise<CaseState> {

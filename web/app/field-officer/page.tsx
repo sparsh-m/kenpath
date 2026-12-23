@@ -4,6 +4,8 @@ import { db } from '@/lib/db';
 import { formatTimeLeft } from '@/lib/deadlines';
 import { getI18n } from '@/lib/i18n';
 import { countFieldCases, FIELD_TABS, listFieldCases, type FieldTab } from '@/lib/inspections';
+import { formatPriorityBadge } from '@/lib/priority';
+import { PriorityFacts } from '../priority-panel';
 import { button } from '../ui';
 
 const TAB_LABELS = {
@@ -40,11 +42,7 @@ export default async function FieldOfficer({
     timeZone: 'Asia/Kolkata',
   });
 
-  const urgencyBadge = (u: number | null, model: string | null) => {
-    if (u === null) return { level: null as 'low' | 'medium' | 'high' | null, label: t('notRated') };
-    const level: 'low' | 'medium' | 'high' = u >= 0.67 ? 'high' : u >= 0.34 ? 'medium' : 'low';
-    return { level, label: `${t('urgency')}: ${t(level)}${model === 'demo' ? ` (${t('demoValue')})` : ''}` };
-  };
+  const factLabels = { repeatSpotCount: t('repeatSpotCount'), duplicateReportsCount: t('duplicateReportsCount') };
 
   return (
     <>
@@ -88,7 +86,7 @@ export default async function FieldOfficer({
       ) : (
         <ol className="mt-4 space-y-3">
           {rows.map((r) => {
-            const u = urgencyBadge(r.urgency, r.urgency_model);
+            const u = formatPriorityBadge(r, t as never);
             const timeLeft = r.status !== 'rejected' && r.status !== 'closed' ? formatTimeLeft(r.time_left_seconds, r.overdue, t as never) : null;
             return (
               <li key={r.id}>
@@ -140,6 +138,12 @@ export default async function FieldOfficer({
                           {[timeLeft, `${t('deadline')}: ${time.format(r.deadline_at)}`].filter(Boolean).join(' · ')}
                         </p>
                       )}
+                      <PriorityFacts
+                        repeatCount={r.repeat_count}
+                        duplicateCount={r.duplicate_count}
+                        overrideReason={r.priority_override_reason}
+                        labels={factLabels}
+                      />
                       {r.submitted_at && tab === 'submitted' && (
                         <p className="text-sm text-slate-600">
                           {t('submittedAt')}: {time.format(r.submitted_at)}

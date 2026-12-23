@@ -3,7 +3,9 @@ import { requireRole } from '@/lib/auth/staff';
 import { db } from '@/lib/db';
 import { formatTimeLeft } from '@/lib/deadlines';
 import { getI18n } from '@/lib/i18n';
+import { formatPriorityBadge } from '@/lib/priority';
 import { countWardCases, listWardCases, WARD_TABS, type WardTab } from '@/lib/ward';
+import { PriorityFacts } from '../priority-panel';
 import { button } from '../ui';
 
 const TAB_LABELS = { review: 'tabToReview', flagged: 'tabFlagged', decided: 'tabDecided' } as const;
@@ -44,11 +46,7 @@ export default async function WardOfficer({
     timeZone: 'Asia/Kolkata',
   });
 
-  const urgencyBadge = (u: number | null, model: string | null) => {
-    if (u === null) return { level: null as 'low' | 'medium' | 'high' | null, label: t('notRated') };
-    const level: 'low' | 'medium' | 'high' = u >= 0.67 ? 'high' : u >= 0.34 ? 'medium' : 'low';
-    return { level, label: `${t('urgency')}: ${t(level)}${model === 'demo' ? ` (${t('demoValue')})` : ''}` };
-  };
+  const factLabels = { repeatSpotCount: t('repeatSpotCount'), duplicateReportsCount: t('duplicateReportsCount') };
 
   const banners = [
     { key: params.approved, text: t('caseApprovedBanner'), cls: 'border-green-300 bg-green-50' },
@@ -90,7 +88,7 @@ export default async function WardOfficer({
       ) : (
         <ol className="mt-4 space-y-3">
           {rows.map((r) => {
-            const u = urgencyBadge(r.urgency, r.urgency_model);
+            const u = formatPriorityBadge(r, t as never);
             const timeLeft = r.status !== 'rejected' && r.status !== 'closed' ? formatTimeLeft(r.time_left_seconds, r.overdue, t as never) : null;
             const title = r.type
               ? (typeName.get(r.type) ?? r.type)
@@ -151,6 +149,12 @@ export default async function WardOfficer({
                           {[timeLeft, `${t('deadline')}: ${time.format(r.deadline_at)}`].filter(Boolean).join(' · ')}
                         </p>
                       )}
+                      <PriorityFacts
+                        repeatCount={r.repeat_count}
+                        duplicateCount={r.duplicate_count}
+                        overrideReason={r.priority_override_reason}
+                        labels={factLabels}
+                      />
                       {r.submitted_at && tab === 'review' && (
                         <p className="text-sm text-slate-600">
                           {t('submittedAt')}: {time.format(r.submitted_at)}

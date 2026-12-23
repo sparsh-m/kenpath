@@ -3,6 +3,7 @@ import { record } from '@/lib/audit';
 import { db, transaction } from '@/lib/db';
 import { analyzeFlags } from '@/lib/flags';
 import { suggestType } from '@/lib/jev';
+import { containsDevanagari, hasOpenRouterKey, translateToEnglish } from '@/lib/openrouter';
 import { MAX_PHOTO_BYTES, MAX_PHOTOS, type Photo, readPhotoDataUrl, removePhotoFiles, toPhoto, writePhotos } from '@/lib/photos';
 
 export { MAX_PHOTO_BYTES, MAX_PHOTOS, toPhoto, type Photo };
@@ -77,27 +78,53 @@ export async function fileComplaint(c: NewComplaint) {
 
 /** Asks the decision model for the type and notes its answer. The complaint stands either way. */
 export async function addSuggestion(complaintId: string) {
-  if (!process.env.OPENROUTER_API_KEY) return;
+  if (!hasOpenRouterKey()) return;
   const sql = db();
   try {
     const [c] = await sql<{ tracking_number: string; description: string | null }[]>`
       SELECT tracking_number, description FROM complaints WHERE id = ${complaintId}`;
+    if (!c) return;
     const rows = await sql<{ id: string; content_type: string }[]>`
-      SELECT id, content_type FROM complaint_photos WHERE complaint_id = ${complaintId} ORDER BY id`;
+      SELECT id, content_type FROM complaint_photos
+       WHERE complaint_id = ${complaintId} AND kind = 'complaint'
+       ORDER BY created_at, id`;
     const photos = await Promise.all(rows.map((p) => readPhotoDataUrl(p.id, p.content_type)));
     const types = await sql<{ code: string; name: string; category: string }[]>`
       SELECT t.code, t.name, c.name AS category FROM complaint_types t JOIN categories c ON c.code = t.category ORDER BY t.code`;
 
-    const answer = await suggestType({ description: c.description, photos, types: [...types] });
+    let descriptionEn: string | null = null;
+    if (c.description && process.env.JEV_TRANSLATE_MARATHI !== 'false' && containsDevanagari(c.description)) {
+      try {
+        const translated = await translateToEnglish(c.description);
+        descriptionEn = translated.englishText;
+        await sql`
+          UPDATE complaints
+             SET description_en = ${descriptionEn}, translation_model = ${translated.model}
+           WHERE id = ${complaintId}`;
+      } catch (err) {
+        console.error('Marathi translation failed (falling back to original):', err instanceof Error ? err.message : err);
+      }
+    }
+
+    const answer = await suggestType({ description: descriptionEn ?? c.description, photos, types: [...types] });
     await transaction(async (tx) => {
       await tx`UPDATE complaints SET suggestion = ${answer.type ? 'done' : 'unclear'}, suggested_type = ${answer.type},
                  suggestion_confidence = ${answer.confidence}, suggestion_model = ${answer.model},
                  suggested_severity = ${answer.severity}, urgency = ${answer.urgency},
-                 urgency_model = ${answer.urgency === null ? null : answer.model}
+                 urgency_model = ${answer.urgency === null ? null : answer.model},
+                 suggested_deadline_urgent = ${answer.deadlineUrgent}
                WHERE id = ${complaintId}`;
       await record(tx, {
         actor: null, action: 'type_suggested', target: c.tracking_number,
-        new: { type: answer.type, confidence: answer.confidence, severity: answer.severity, urgency: answer.urgency, model: answer.model },
+        new: {
+          type: answer.type,
+          confidence: answer.confidence,
+          severity: answer.severity,
+          urgency: answer.urgency,
+          deadline_urgent: answer.deadlineUrgent,
+          ...(descriptionEn !== null && { translated: true }),
+          model: answer.model,
+        },
       });
     });
   } catch (error) {

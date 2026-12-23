@@ -3,8 +3,9 @@
 import { useActionState, useRef, useState } from 'react';
 import type { HistoryItem } from '@/lib/history';
 import { CaseHistory } from '../case-history';
+import { PriorityFacts, PriorityOverrideForm, type PriorityPanelLabels } from '../priority-panel';
 import { button, errorBox, field, plainButton } from '../ui';
-import { assign, flag, hold, referEmergency, resume, type CaseState } from './actions';
+import { assign, flag, hold, overridePriority, referEmergency, resume, type CaseState } from './actions';
 import { PointMap } from './point-map';
 
 type Option = { value: string; label: string };
@@ -22,15 +23,23 @@ export type Card = {
   overdue: boolean;
   deadlineText: string | null;
   timeLeftText: string | null;
+  repeatCount: number;
+  duplicateCount: number;
+  priorityOverride: 'low' | 'medium' | 'high' | null;
+  priorityOverrideReason: string | null;
+  canOverridePriority: boolean;
   source: string;
   description: string | null;
+  descriptionEn: string | null;
   contact: string | null;
   facts: string[];
   history: HistoryItem[];
   form: null | {
     type: string;
     severity: string;
+    suggestedDeadlineUrgent: boolean | null;
     department: Record<string, string>; // default department of each type
+    typeDeadlines: Record<string, number>;
     officers: { id: string; department: string; label: string }[]; // best first
   };
   canResume: boolean;
@@ -51,14 +60,17 @@ export type Card = {
   emergencyReferral: null | { badge: string; banner: string; note: string; at: string };
 };
 
-export type DeckLabels = Record<
-  | 'previous' | 'next' | 'details' | 'photo' | 'noPhoto' | 'mapFailed' | 'type' | 'chooseType' | 'department' | 'severity'
-  | 'fieldOfficer' | 'noOfficer' | 'assign' | 'holdCase' | 'holdReason' | 'resume' | 'flagCase' | 'flagReason' | 'flagNote'
-  | 'caseInvalid' | 'reasonNeeded' | 'caseHistory' | 'overdue'
-  | 'aiEmergencyBadge' | 'aiOtherAgencyBadge' | 'aiEmergencyHeading' | 'aiOtherAgencyHeading'
-  | 'aiDuplicatesHeading' | 'prefillFlag' | 'emergencyReferralHeading' | 'emergencyService' | 'emergencyNote' | 'referEmergencyAction',
-  string
->;
+export type DeckLabels = PriorityPanelLabels &
+  Record<
+    | 'previous' | 'next' | 'details' | 'photo' | 'noPhoto' | 'mapFailed' | 'type' | 'chooseType' | 'department' | 'severity'
+    | 'fieldOfficer' | 'noOfficer' | 'assign' | 'holdCase' | 'holdReason' | 'resume' | 'flagCase' | 'flagReason' | 'flagNote'
+    | 'caseInvalid' | 'reasonNeeded' | 'caseHistory' | 'overdue'
+    | 'aiEmergencyBadge' | 'aiOtherAgencyBadge' | 'aiEmergencyHeading' | 'aiOtherAgencyHeading'
+    | 'aiDuplicatesHeading' | 'prefillFlag' | 'emergencyReferralHeading' | 'emergencyService' | 'emergencyNote' | 'referEmergencyAction'
+    | 'urgentHalfDeadlineLabel' | 'urgentDeadlinePreview' | 'aiSuggestedUrgentDeadline' | 'aiSuggestedNormalDeadline'
+    | 'translatedDescriptionHeading',
+    string
+  >;
 
 type Lists = { types: Option[]; departments: Option[]; severities: Option[]; reasons: Option[]; emergencyServices: Option[] };
 
@@ -159,6 +171,12 @@ function CaseCard({ card, labels, lists }: { card: Card; labels: DeckLabels; lis
             {[card.timeLeftText, card.deadlineText].filter(Boolean).join(' · ')}
           </p>
         )}
+        <PriorityFacts
+          repeatCount={card.repeatCount}
+          duplicateCount={card.duplicateCount}
+          overrideReason={card.priorityOverrideReason}
+          labels={labels}
+        />
         {card.description && <p className={open ? '' : 'line-clamp-2'}>{card.description}</p>}
       </div>
       <details onToggle={(e) => setOpen(e.currentTarget.open)} className="border-t border-slate-200">
@@ -168,6 +186,11 @@ function CaseCard({ card, labels, lists }: { card: Card; labels: DeckLabels; lis
             // eslint-disable-next-line @next/next/no-img-element
             <img key={p} src={`/photos/${p}`} alt={labels.photo} loading="lazy" className="w-full rounded-md" />
           ))}
+          {card.descriptionEn && (
+            <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+              <span className="font-semibold">{labels.translatedDescriptionHeading}:</span> {card.descriptionEn}
+            </p>
+          )}
           {card.contact && <p>{card.contact}</p>}
           {card.facts.map((f) => (
             <p key={f}>{f}</p>
@@ -261,6 +284,15 @@ function CaseCard({ card, labels, lists }: { card: Card; labels: DeckLabels; lis
               defaultNote={card.aiEmergency.reason ?? ''}
             />
           )}
+          {card.canOverridePriority && (
+            <PriorityOverrideForm
+              caseId={card.id}
+              currentOverride={card.priorityOverride}
+              currentReason={card.priorityOverrideReason}
+              action={overridePriority}
+              labels={labels}
+            />
+          )}
           <CaseHistory items={card.history} heading={labels.caseHistory} />
         </div>
       </details>
@@ -296,9 +328,12 @@ function AssignForm({ card, form, labels, lists }: { card: Card; form: NonNullab
   const [type, setType] = useState(form.type);
   const [department, setDepartment] = useState(form.department[form.type] ?? '');
   const [severity, setSeverity] = useState(form.severity);
+  const [deadlineUrgent, setDeadlineUrgent] = useState(Boolean(form.suggestedDeadlineUrgent));
   const [chosen, setChosen] = useState('');
   const officers = form.officers.filter((o) => o.department === department);
   const officer = officers.some((o) => o.id === chosen) ? chosen : (officers[0]?.id ?? '');
+  const normalHours = form.typeDeadlines[type] ?? null;
+  const urgentHours = normalHours === null ? null : Math.max(1, Math.floor(normalHours / 2));
 
   return (
     <form action={action} className="space-y-3">
@@ -327,6 +362,29 @@ function AssignForm({ card, form, labels, lists }: { card: Card; form: NonNullab
           onChange={setChosen}
         />
       )}
+      <label className="flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50 p-2.5 text-sm">
+        <input
+          type="checkbox"
+          name="deadlineUrgent"
+          value="1"
+          checked={deadlineUrgent}
+          onChange={(e) => setDeadlineUrgent(e.target.checked)}
+          className="mt-0.5 h-4 w-4"
+        />
+        <span className="space-y-0.5">
+          <span className="block font-medium">{labels.urgentHalfDeadlineLabel}</span>
+          {normalHours !== null && urgentHours !== null && (
+            <span className="block text-xs text-slate-600">
+              {labels.urgentDeadlinePreview.replace('{urgent}', String(urgentHours)).replace('{normal}', String(normalHours))}
+            </span>
+          )}
+          {form.suggestedDeadlineUrgent !== null && (
+            <span className="block text-xs text-indigo-800">
+              {form.suggestedDeadlineUrgent ? labels.aiSuggestedUrgentDeadline : labels.aiSuggestedNormalDeadline}
+            </span>
+          )}
+        </span>
+      </label>
       <button disabled={pending} className={`${button} w-full`}>
         {labels.assign}
       </button>

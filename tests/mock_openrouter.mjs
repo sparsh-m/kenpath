@@ -74,19 +74,23 @@ createServer(async (req, res) => {
     const { state, questions } = json;
     const q = questions?.complaint_type;
     const s = questions?.severity;
+    const d = questions?.deadline_urgency;
     const wellFormed =
       q?.type === 'choice' && Object.keys(q.criteria).length === 61 && s?.type === 'choice' && Object.keys(s.criteria).join() === 'low,medium,high' &&
+      (d === undefined || (d?.type === 'choice' && Object.keys(d.criteria).join() === 'normal,urgent')) &&
       state?.slice(1).every((p) => p.image_url?.url.startsWith('data:image/'));
     if (!wellFormed) return send(400, { error: { code: 400, message: 'bad request' } });
     if (state[0].includes('FAIL')) return send(502, { error: { code: 502, message: 'upstream failed' } });
     const choice = state[0].includes('UNSURE') ? 'unclear' : 'pothole';
     const level = state[0].includes('DANGER') ? 'high' : state[0].includes('MINOR') ? 'low' : 'medium';
+    const deadlineChoice = state[0].includes('DANGER') || state[0].includes('URGENT') ? 'urgent' : 'normal';
     const probabilities = { low: 0, medium: 0, high: 0, [level]: 1 };
     return send(200, {
       model: 'mock/jev',
       answers: {
         complaint_type: { type: 'choice', choice, confidence: 0.9 },
         severity: { type: 'choice', choice: level, probabilities },
+        ...(d ? { deadline_urgency: { type: 'choice', choice: deadlineChoice } } : {}),
       },
     });
   }
@@ -104,12 +108,32 @@ createServer(async (req, res) => {
   }
 
   if (req.url === '/chat/completions') {
-    const { model, messages } = json;
+    const { model, messages, response_format } = json;
     if (typeof model !== 'string' || !Array.isArray(messages) || messages.length === 0) {
       return send(400, { error: { code: 400, message: 'bad chat request' } });
     }
     const text = extractUserText(messages);
     if (text === null) return send(400, { error: { code: 400, message: 'bad image_url' } });
+
+    if (response_format?.json_schema?.name === 'translation') {
+      if (text.includes('TRANS_ERR')) {
+        return send(502, { error: { code: 502, message: 'translation failed' } });
+      }
+      const cues = [];
+      if (text.includes('धोकादायक') || text.includes('DANGER')) cues.push('DANGER');
+      if (text.includes('तात्काळ') || text.includes('URGENT')) cues.push('URGENT');
+      if (text.includes('किरकोळ') || text.includes('MINOR')) cues.push('MINOR');
+      let base = 'Civic complaint translated from Marathi';
+      if (text.includes('खड्डा')) base = 'Large pothole on the road';
+      else if (text.includes('गटार')) base = 'Blocked drain overflowing';
+      else if (text.includes('पाणी')) base = 'Water pipe leak on the street';
+      const english = [cues.join(' '), base].filter(Boolean).join(' ');
+      return send(200, {
+        model: 'mock/translate-model',
+        choices: [{ message: { role: 'assistant', content: JSON.stringify({ english_text: english }) } }],
+      });
+    }
+
     if (text.includes('FAIL_FLAGS')) return send(502, { error: { code: 502, message: 'flag check failed' } });
 
     const upper = text.toUpperCase();

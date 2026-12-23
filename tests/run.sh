@@ -19,4 +19,5 @@ python3 tests/ward.py
 python3 tests/closure.py
 python3 tests/deadlines.py
 python3 tests/flags.py
+python3 tests/priority.py
 python3 tests/sign_in.py
