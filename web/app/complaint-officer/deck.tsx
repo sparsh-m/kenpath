@@ -19,6 +19,9 @@ export type Card = {
   ward: string;
   filed: string;
   urgency: { level: 'low' | 'medium' | 'high' | null; label: string };
+  overdue: boolean;
+  deadlineText: string | null;
+  timeLeftText: string | null;
   source: string;
   description: string | null;
   contact: string | null;
@@ -37,7 +40,7 @@ export type Card = {
 export type DeckLabels = Record<
   | 'previous' | 'next' | 'details' | 'photo' | 'noPhoto' | 'mapFailed' | 'type' | 'chooseType' | 'department' | 'severity'
   | 'fieldOfficer' | 'noOfficer' | 'assign' | 'holdCase' | 'holdReason' | 'resume' | 'flagCase' | 'flagReason' | 'flagNote'
-  | 'caseInvalid' | 'reasonNeeded' | 'caseHistory',
+  | 'caseInvalid' | 'reasonNeeded' | 'caseHistory' | 'overdue',
   string
 >;
 
@@ -95,11 +98,21 @@ function CaseCard({ card, labels, lists }: { card: Card; labels: DeckLabels; lis
         <p className="flex h-24 items-center justify-center bg-slate-100 text-slate-500">{labels.noPhoto}</p>
       )}
       <div className="space-y-1 px-4 py-3">
-        <p className={`inline-block rounded-full px-3 py-0.5 text-sm ${URGENCY_STYLE[card.urgency.level ?? 'low']}`}>{card.urgency.label}</p>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {card.overdue && (
+            <span className="rounded-full bg-red-600 px-2.5 py-0.5 font-semibold text-white">{labels.overdue}</span>
+          )}
+          <span className={`inline-block rounded-full px-3 py-0.5 text-sm ${URGENCY_STYLE[card.urgency.level ?? 'low']}`}>{card.urgency.label}</span>
+        </div>
         <h2 className="text-lg font-bold">{card.title}</h2>
         <p className="text-sm text-slate-600">
           {card.number} · {card.ward} · {card.filed} · {card.source}
         </p>
+        {(card.timeLeftText || card.deadlineText) && (
+          <p className={`text-sm ${card.overdue ? 'font-semibold text-red-700' : 'text-slate-600'}`}>
+            {[card.timeLeftText, card.deadlineText].filter(Boolean).join(' · ')}
+          </p>
+        )}
         {card.description && <p className={open ? '' : 'line-clamp-2'}>{card.description}</p>}
       </div>
       <details onToggle={(e) => setOpen(e.currentTarget.open)} className="border-t border-slate-200">

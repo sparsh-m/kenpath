@@ -32,6 +32,7 @@ export type FieldCaseSummary = {
   approved_at: Date | null;
   closed_at: Date | null;
   overdue: boolean;
+  time_left_seconds: number | null;
   has_draft: boolean;
   ward_return_reason: string | null;
   submitted_at: Date | null;
@@ -97,7 +98,8 @@ export async function listFieldCases(officerId: string, wards: string[], tab: Fi
            coalesce(t.completion_proof::text, 'photo') AS completion_proof,
            c.urgency, c.urgency_model, c.created_at, c.assigned_at, c.deadline_at,
            app.decided_at AS approved_at, c.closed_at,
-           (c.status NOT IN ('closed', 'rejected') AND c.deadline_at IS NOT NULL AND c.deadline_at < now()) AS overdue,
+           (c.status NOT IN ('closed', 'rejected') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
+           case_time_left_seconds(c.status, c.deadline_at) AS time_left_seconds,
            (draft.id IS NOT NULL) AS has_draft,
            c.ward_return_reason,
            sub.submitted_at,
@@ -121,7 +123,7 @@ export async function listFieldCases(officerId: string, wards: string[], tab: Fi
          ORDER BY decided_at DESC, id DESC LIMIT 1
       ) app ON true
      WHERE c.officer_id = ${officerId} AND c.ward::text = ANY(${wards}) AND c.status::text = ANY(${[...FIELD_TABS[tab]]})
-     ORDER BY (c.status NOT IN ('closed', 'rejected') AND c.deadline_at IS NOT NULL AND c.deadline_at < now()) DESC,
+     ORDER BY (c.status NOT IN ('closed', 'rejected') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) DESC,
               CASE WHEN c.status = 'closed' THEN c.closed_at END DESC NULLS LAST,
               CASE WHEN c.status = 'inspected' THEN sub.submitted_at END DESC NULLS LAST,
               c.urgency DESC NULLS LAST,
@@ -168,7 +170,8 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
            coalesce(t.completion_proof::text, 'photo') AS completion_proof,
            c.urgency, c.urgency_model, ST_X(c.location) AS lng, ST_Y(c.location) AS lat, c.accuracy_m,
            c.created_at, c.assigned_at, c.deadline_at, c.closed_at,
-           (c.status NOT IN ('closed', 'rejected') AND c.deadline_at IS NOT NULL AND c.deadline_at < now()) AS overdue,
+           (c.status NOT IN ('closed', 'rejected') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
+           case_time_left_seconds(c.status, c.deadline_at) AS time_left_seconds,
            c.ward_return_reason,
            coalesce(c.caller_phone, u.whatsapp_number) AS phone, c.caller_name,
            coalesce(c.checklist, '{}') AS checklist,

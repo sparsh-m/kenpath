@@ -271,5 +271,20 @@
   "needCompletionPhoto": "Add at least 1 completion photo before closing the case.",
   "completionDetailsHeading": "Completion & closure",
   "nightPhotoProof": "Night-time streetlight photo proof",
-  "case_closed": "Completed and closed by Field Officer"
+  "case_closed": "Completed and closed by Field Officer",
+  "case_overdue": "Deadline missed",
+  "deadlineMissedAt": "Missed deadline",
+  "urgentDeadline": "Urgent half-deadline",
+  "status_filed": "Filed",
+  "status_assigned": "Assigned",
+  "status_returned": "Returned",
+  "status_on_hold": "On hold",
+  "dueInDaysHours": "Due in {d}d {h}h",
+  "dueInDays": "Due in {d}d",
+  "dueInHours": "Due in {h}h",
+  "dueInMinutes": "Due in {m}m",
+  "overdueByDaysHours": "Overdue by {d}d {h}h",
+  "overdueByDays": "Overdue by {d}d",
+  "overdueByHours": "Overdue by {h}h",
+  "overdueByMinutes": "Overdue by {m}m"
 }

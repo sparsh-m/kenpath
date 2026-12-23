@@ -1,6 +1,6 @@
 # WardPravah
 
-A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules), staff sign-in with roles, an administrator panel with an audit log, citizen complaint filing, routing by the Complaint Officer, field inspection and completion photo closure by the Field Officer, Ward Officer review and decision, per-case history, and a screen listing the complaint types, all in Marathi and English.
+A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules), staff sign-in with roles, an administrator panel with an audit log, citizen complaint filing, routing by the Complaint Officer, field inspection and completion photo closure by the Field Officer, Ward Officer review and decision, deadlines and overdue tracking with a background sweeper, per-case history, and a screen listing the complaint types, all in Marathi and English.
 
 ## Run
 
@@ -60,6 +60,10 @@ Sign in as `FO001` (or `FO002` for the seeded `To complete` streetlight case). A
 ## Ward review
 
 Sign in as `WO001` (K/West) or `WO002` (G/North). Inspected and flagged cases in the officer's wards appear in `/ward-officer`. Open a case to review citizen and inspection photos, checklist results, cost estimate, and case history, then approve with a confirmed order, return to the Field Officer for more inspection, reject with a reason and order, or resolve flagged cases (close with duplicate linking or return to the Complaint Officer).
+
+## Deadlines and overdue
+
+Each complaint type has a default SLA (`deadline_hours`), counted from filing when the Complaint Officer assigns the case (snapshotted on the case). A background sweeper (`web/instrumentation.ts`) runs inside the Next.js server with a PostgreSQL advisory lock (`DEADLINE_SWEEP_INTERVAL_MS`, default 60s), marking active cases past their deadline (`overdue_at`) and recording `case_overdue` in `audit_log` and case history. Overdue cases sort first across Complaint Officer, Field Officer, and Ward Officer queues with time-remaining and overdue-by indicators, and the clock stops once a case is `rejected` or `closed`.
 
 ## Audit log
 

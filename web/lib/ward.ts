@@ -28,6 +28,7 @@ export type WardCaseSummary = {
   created_at: Date;
   deadline_at: Date | null;
   overdue: boolean;
+  time_left_seconds: number | null;
   officer: string | null;
   submitted_at: Date | null;
   flag_reason: (typeof FLAG_REASONS)[number] | null;
@@ -102,7 +103,8 @@ export async function listWardCases(wards: string[], tab: WardTab) {
            c.type::text AS type, c.suggested_type::text AS suggested_type,
            c.department::text AS department, c.severity::text AS severity,
            c.urgency, c.urgency_model, c.created_at, c.deadline_at,
-           (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND c.deadline_at < now()) AS overdue,
+           (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
+           case_time_left_seconds(c.status, c.deadline_at) AS time_left_seconds,
            CASE WHEN o.id IS NOT NULL THEN o.staff_id || ' · ' || o.name ELSE NULL END AS officer,
            sub.submitted_at,
            c.flag_reason::text AS flag_reason, c.flag_note,
@@ -127,7 +129,7 @@ export async function listWardCases(wards: string[], tab: WardTab) {
       ) rev ON true
      WHERE c.ward::text = ANY(${wards}) AND c.status::text = ANY(${[...WARD_TABS[tab]]})
      ORDER BY CASE WHEN ${tab} = 'decided' THEN coalesce(c.closed_at, rev.decided_at) END DESC NULLS LAST,
-              (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND c.deadline_at < now()) DESC,
+              (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) DESC,
               c.urgency DESC NULLS LAST,
               c.deadline_at ASC NULLS LAST,
               sub.submitted_at ASC NULLS LAST,
@@ -160,7 +162,8 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
            t.completion_proof::text AS completion_proof,
            c.urgency, c.urgency_model, ST_X(c.location) AS lng, ST_Y(c.location) AS lat, c.accuracy_m,
            c.created_at, c.deadline_at, c.closed_at,
-           (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND c.deadline_at < now()) AS overdue,
+           (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
+           case_time_left_seconds(c.status, c.deadline_at) AS time_left_seconds,
            CASE WHEN o.id IS NOT NULL THEN o.staff_id || ' · ' || o.name ELSE NULL END AS officer,
            sub.submitted_at,
            c.flag_reason::text AS flag_reason, c.flag_note,

@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireRole } from '@/lib/auth/staff';
 import { db } from '@/lib/db';
+import { formatTimeLeft } from '@/lib/deadlines';
 import { formatCaseHistory, getCaseHistoryRows } from '@/lib/history';
 import { getI18n } from '@/lib/i18n';
 import { getFieldCase } from '@/lib/inspections';
@@ -64,6 +65,9 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
     'submitCompletion', 'caseInvalid', 'needPhoto', 'needCompletionPhoto', 'tooManyPhotos',
   ] as const;
 
+  const timeLeft =
+    c.status !== 'rejected' && c.status !== 'closed' ? formatTimeLeft(c.time_left_seconds, c.overdue, t as never) : null;
+
   const backHref =
     c.status === 'inspected'
       ? '/field-officer?tab=submitted'
@@ -92,9 +96,9 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
         <p className="text-sm text-slate-600">
           {wardMap.get(c.ward) ?? c.ward} · {deptMap.get(c.department) ?? c.department} · {t('severity')}: {t(c.severity)}
         </p>
-        {c.deadline_at && c.status !== 'closed' && (
+        {c.deadline_at && c.status !== 'rejected' && c.status !== 'closed' && (
           <p className={`text-sm ${c.overdue ? 'font-semibold text-red-700' : 'text-slate-600'}`}>
-            {t('deadline')}: {time.format(c.deadline_at)}
+            {[timeLeft, `${t('deadline')}: ${time.format(c.deadline_at)}`].filter(Boolean).join(' · ')}
           </p>
         )}
         {(c.caller_name || c.phone) && <p className="text-sm">{[c.caller_name, c.phone].filter(Boolean).join(' · ')}</p>}

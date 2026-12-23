@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { requireRole } from '@/lib/auth/staff';
 import { db } from '@/lib/db';
+import { formatTimeLeft } from '@/lib/deadlines';
 import { getI18n } from '@/lib/i18n';
 import { countWardCases, listWardCases, WARD_TABS, type WardTab } from '@/lib/ward';
 import { button } from '../ui';
@@ -90,6 +91,7 @@ export default async function WardOfficer({
         <ol className="mt-4 space-y-3">
           {rows.map((r) => {
             const u = urgencyBadge(r.urgency, r.urgency_model);
+            const timeLeft = r.status !== 'rejected' && r.status !== 'closed' ? formatTimeLeft(r.time_left_seconds, r.overdue, t as never) : null;
             const title = r.type
               ? (typeName.get(r.type) ?? r.type)
               : r.suggested_type
@@ -146,7 +148,7 @@ export default async function WardOfficer({
                       {r.flag_note && tab === 'flagged' && <p className="text-sm text-amber-900">{r.flag_note}</p>}
                       {r.deadline_at && r.status !== 'rejected' && r.status !== 'closed' && (
                         <p className={`text-sm ${r.overdue ? 'font-semibold text-red-700' : 'text-slate-600'}`}>
-                          {t('deadline')}: {time.format(r.deadline_at)}
+                          {[timeLeft, `${t('deadline')}: ${time.format(r.deadline_at)}`].filter(Boolean).join(' · ')}
                         </p>
                       )}
                       {r.submitted_at && tab === 'review' && (

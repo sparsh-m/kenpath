@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { requireRole } from '@/lib/auth/staff';
 import { db } from '@/lib/db';
+import { formatTimeLeft } from '@/lib/deadlines';
 import { getI18n } from '@/lib/i18n';
 import { countFieldCases, FIELD_TABS, listFieldCases, type FieldTab } from '@/lib/inspections';
 import { button } from '../ui';
@@ -88,6 +89,7 @@ export default async function FieldOfficer({
         <ol className="mt-4 space-y-3">
           {rows.map((r) => {
             const u = urgencyBadge(r.urgency, r.urgency_model);
+            const timeLeft = r.status !== 'rejected' && r.status !== 'closed' ? formatTimeLeft(r.time_left_seconds, r.overdue, t as never) : null;
             return (
               <li key={r.id}>
                 <article id={r.tracking_number} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -133,9 +135,9 @@ export default async function FieldOfficer({
                       <p className="text-sm text-slate-600">
                         {r.tracking_number} · {wardName.get(r.ward) ?? r.ward} · {t('severity')}: {t(r.severity)}
                       </p>
-                      {r.deadline_at && tab !== 'closed' && (
+                      {r.deadline_at && r.status !== 'rejected' && r.status !== 'closed' && (
                         <p className={`text-sm ${r.overdue ? 'font-semibold text-red-700' : 'text-slate-600'}`}>
-                          {t('deadline')}: {time.format(r.deadline_at)}
+                          {[timeLeft, `${t('deadline')}: ${time.format(r.deadline_at)}`].filter(Boolean).join(' · ')}
                         </p>
                       )}
                       {r.submitted_at && tab === 'submitted' && (

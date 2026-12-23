@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { requireRole } from '@/lib/auth/staff';
 import { countCases, FLAG_REASONS, listCases, officersFor, SEVERITIES, TABS, type CaseRow, type Tab } from '@/lib/cases';
 import { db } from '@/lib/db';
+import { formatTimeLeft } from '@/lib/deadlines';
 import { formatCaseHistory, getCaseHistoryRows } from '@/lib/history';
 import { getI18n } from '@/lib/i18n';
 import { button } from '../ui';
@@ -42,61 +43,66 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
     return { level, label: `${t('urgency')}: ${t(level)}${r.urgency_model === 'demo' ? ` (${t('demoValue')})` : ''}` };
   };
 
-  const cards: Card[] = rows.map((r) => ({
-    id: r.id,
-    number: r.tracking_number,
-    lng: r.lng,
-    lat: r.lat,
-    photos: r.photos,
-    title: r.type ? typeName.get(r.type)! : r.suggested_type ? `${t('suggested')}: ${typeName.get(r.suggested_type)}` : t('typeNotKnown'),
-    ward: wardName.get(r.ward)!,
-    filed: time.format(r.created_at),
-    urgency: urgency(r),
-    source: t(r.source),
-    description: r.description,
-    contact: r.phone || r.caller_name ? [r.caller_name, r.phone].filter(Boolean).join(' · ') : null,
-    facts: (() => {
-      const lastReturn = [...(historyByTarget[r.tracking_number] ?? [])]
-        .reverse()
-        .find((h) => h.action === 'case_returned' || h.action === 'flag_returned');
-      const returnPrefix = lastReturn?.action === 'flag_returned' ? t('returnedByWard') : t('returnedCase');
-      return [
-        r.status === 'returned' && (r.return_reason ? `${returnPrefix}: ${r.return_reason}` : returnPrefix),
-        r.accuracy_m !== null && t('accuracy', { n: r.accuracy_m }),
-        r.severity && `${t('severity')}: ${t(r.severity as 'low')}`,
-        r.officer && `${t('fieldOfficer')}: ${r.officer}`,
-        r.deadline_at && `${t('deadline')}: ${time.format(r.deadline_at)}`,
-        r.hold_reason && r.status === 'on_hold' && `${t('holdReason')}: ${r.hold_reason}`,
-        r.flag_reason && `${t('flagReason')}: ${t(r.flag_reason)} · ${r.flag_note}`,
-      ].filter((f): f is string => Boolean(f));
-    })(),
-    history: formatCaseHistory(historyByTarget[r.tracking_number] ?? [], {
-      t: t as never,
-      typeName: (code) => typeName.get(code) ?? code,
-      departmentName: (code) => deptName.get(code) ?? code,
-      formatTime: (d) => time.format(d),
-    }),
-    form:
-      tab === 'queue'
-        ? {
-            type: r.suggested_type ?? '',
-            severity: r.suggested_severity ?? '',
-            department: departmentOfType,
-            officers: (officers[r.id] ?? []).map((o) => ({
-              id: o.id,
-              department: o.department,
-              label: `${o.label} (${t('openCases', { n: o.open })}${o.metres === null ? '' : `, ${t('kmAway', { n: (o.metres / 1000).toFixed(1) })}`})`,
-            })),
-          }
-        : null,
-    canResume: tab === 'held',
-    canFlag: tab === 'queue' || tab === 'held',
-  }));
+  const cards: Card[] = rows.map((r) => {
+    const showDeadline = Boolean(r.deadline_at && r.status !== 'rejected' && r.status !== 'closed');
+    return {
+      id: r.id,
+      number: r.tracking_number,
+      lng: r.lng,
+      lat: r.lat,
+      photos: r.photos,
+      title: r.type ? typeName.get(r.type)! : r.suggested_type ? `${t('suggested')}: ${typeName.get(r.suggested_type)}` : t('typeNotKnown'),
+      ward: wardName.get(r.ward)!,
+      filed: time.format(r.created_at),
+      urgency: urgency(r),
+      overdue: r.overdue,
+      deadlineText: showDeadline && r.deadline_at ? `${t('deadline')}: ${time.format(r.deadline_at)}` : null,
+      timeLeftText: showDeadline ? formatTimeLeft(r.time_left_seconds, r.overdue, t as never) : null,
+      source: t(r.source),
+      description: r.description,
+      contact: r.phone || r.caller_name ? [r.caller_name, r.phone].filter(Boolean).join(' · ') : null,
+      facts: (() => {
+        const lastReturn = [...(historyByTarget[r.tracking_number] ?? [])]
+          .reverse()
+          .find((h) => h.action === 'case_returned' || h.action === 'flag_returned');
+        const returnPrefix = lastReturn?.action === 'flag_returned' ? t('returnedByWard') : t('returnedCase');
+        return [
+          r.status === 'returned' && (r.return_reason ? `${returnPrefix}: ${r.return_reason}` : returnPrefix),
+          r.accuracy_m !== null && t('accuracy', { n: r.accuracy_m }),
+          r.severity && `${t('severity')}: ${t(r.severity as 'low')}`,
+          r.officer && `${t('fieldOfficer')}: ${r.officer}`,
+          r.hold_reason && r.status === 'on_hold' && `${t('holdReason')}: ${r.hold_reason}`,
+          r.flag_reason && `${t('flagReason')}: ${t(r.flag_reason)} · ${r.flag_note}`,
+        ].filter((f): f is string => Boolean(f));
+      })(),
+      history: formatCaseHistory(historyByTarget[r.tracking_number] ?? [], {
+        t: t as never,
+        typeName: (code) => typeName.get(code) ?? code,
+        departmentName: (code) => deptName.get(code) ?? code,
+        formatTime: (d) => time.format(d),
+      }),
+      form:
+        tab === 'queue'
+          ? {
+              type: r.suggested_type ?? '',
+              severity: r.suggested_severity ?? '',
+              department: departmentOfType,
+              officers: (officers[r.id] ?? []).map((o) => ({
+                id: o.id,
+                department: o.department,
+                label: `${o.label} (${t('openCases', { n: o.open })}${o.metres === null ? '' : `, ${t('kmAway', { n: (o.metres / 1000).toFixed(1) })}`})`,
+              })),
+            }
+          : null,
+      canResume: tab === 'held',
+      canFlag: tab === 'queue' || tab === 'held',
+    };
+  });
 
   const options = <K extends Parameters<typeof t>[0]>(keys: readonly K[]) => keys.map((k) => ({ value: k, label: t(k) }));
   const labelKeys = ['previous', 'next', 'details', 'photo', 'noPhoto', 'mapFailed', 'type', 'chooseType', 'department', 'severity',
     'fieldOfficer', 'noOfficer', 'assign', 'holdCase', 'holdReason', 'resume', 'flagCase', 'flagReason', 'flagNote', 'caseInvalid',
-    'reasonNeeded', 'caseHistory'] as const;
+    'reasonNeeded', 'caseHistory', 'overdue'] as const;
 
   return (
     <>

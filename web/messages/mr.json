@@ -271,5 +271,20 @@
   "needCompletionPhoto": "प्रकरण बंद करण्यापूर्वी किमान 1 पूर्णता छायाचित्र जोडा.",
   "completionDetailsHeading": "काम पूर्णता आणि बंद तपशील",
   "nightPhotoProof": "रात्रीच्या पथदिव्याचे छायाचित्र पुरावा",
-  "case_closed": "क्षेत्रीय अधिकाऱ्याने काम पूर्ण करून बंद केले"
+  "case_closed": "क्षेत्रीय अधिकाऱ्याने काम पूर्ण करून बंद केले",
+  "case_overdue": "मुदत उलटली",
+  "deadlineMissedAt": "मुदत संपण्याची वेळ",
+  "urgentDeadline": "तातडीची निम्मी मुदत",
+  "status_filed": "नोंदवलेली",
+  "status_assigned": "सोपवलेली",
+  "status_returned": "परत पाठवलेली",
+  "status_on_hold": "स्थगित",
+  "dueInDaysHours": "{d} दिवस {h} तास शिल्लक",
+  "dueInDays": "{d} दिवस शिल्लक",
+  "dueInHours": "{h} तास शिल्लक",
+  "dueInMinutes": "{m} मिनिटे शिल्लक",
+  "overdueByDaysHours": "मुदत {d} दिवस {h} तास उलटली",
+  "overdueByDays": "मुदत {d} दिवस उलटली",
+  "overdueByHours": "मुदत {h} तास उलटली",
+  "overdueByMinutes": "मुदत {m} मिनिटे उलटली"
 }

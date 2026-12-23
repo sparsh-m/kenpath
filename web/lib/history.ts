@@ -83,6 +83,10 @@ export function formatCaseHistory(rows: CaseHistoryRow[], ctx: FormatCtx): Histo
         details.push(`${ctx.t('severity' as never)}: ${ctx.t(assignedSev as never)}${sevNote}`);
       }
       if (assignedOfficer) details.push(`${ctx.t('fieldOfficer' as never)}: ${assignedOfficer}`);
+      if (typeof n.deadline_hours === 'number') {
+        const urgentNote = n.deadline_urgent === true ? ` (${ctx.t('urgentDeadline' as never)})` : '';
+        details.push(`${ctx.t('deadline' as never)}: ${ctx.t('hours' as never, { n: n.deadline_hours })}${urgentNote}`);
+      }
     } else if (r.action === 'inspection_submitted') {
       const oldSev = str(o.severity);
       const newSev = str(n.severity);
@@ -153,6 +157,14 @@ export function formatCaseHistory(rows: CaseHistoryRow[], ctx: FormatCtx): Histo
       }
       const note = str(n.note);
       if (note) details.push(`${ctx.t('completionNote' as never)}: ${note}`);
+    } else if (r.action === 'case_overdue') {
+      const deadlineRaw = str(n.deadline_at);
+      if (deadlineRaw) {
+        const d = new Date(deadlineRaw);
+        if (!Number.isNaN(d.getTime())) details.push(`${ctx.t('deadlineMissedAt' as never)}: ${ctx.formatTime(d)}`);
+      }
+      const statusAtBreach = str(n.status);
+      if (statusAtBreach) details.push(ctx.t(`status_${statusAtBreach}` as never));
     }
 
     return {

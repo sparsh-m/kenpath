@@ -35,6 +35,11 @@ export type CaseRow = {
   severity: string | null;
   officer: string | null;
   deadline_at: Date | null;
+  deadline_hours: number | null;
+  deadline_urgent: boolean;
+  overdue_at: Date | null;
+  overdue: boolean;
+  time_left_seconds: number | null;
   hold_reason: string | null;
   return_reason: string | null;
   ward_return_reason: string | null;
@@ -50,14 +55,20 @@ export async function listCases(wards: string[], tab: Tab) {
            ST_X(c.location) AS lng, ST_Y(c.location) AS lat, c.accuracy_m, c.created_at,
            coalesce(c.caller_phone, u.whatsapp_number) AS phone, c.caller_name,
            c.suggestion, c.suggested_type, c.suggested_severity, c.urgency, c.urgency_model,
-           c.type, c.severity, o.staff_id || ' · ' || o.name AS officer, c.deadline_at,
+           c.type, c.severity, o.staff_id || ' · ' || o.name AS officer,
+           c.deadline_at, c.deadline_hours, c.deadline_urgent, c.overdue_at,
+           (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
+           case_time_left_seconds(c.status, c.deadline_at) AS time_left_seconds,
            c.hold_reason, c.return_reason, c.ward_return_reason, c.flag_reason, c.flag_note,
            ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
       FROM complaints c
       LEFT JOIN users u ON u.id = c.citizen_id
       LEFT JOIN users o ON o.id = c.officer_id
      WHERE c.ward::text = ANY(${wards}) AND c.status::text = ANY(${[...TABS[tab]]})
-     ORDER BY c.urgency DESC NULLS LAST, c.created_at
+     ORDER BY (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) DESC,
+              c.urgency DESC NULLS LAST,
+              c.deadline_at ASC NULLS LAST,
+              c.created_at ASC
      LIMIT 50`;
   return [...rows];
 }
@@ -108,7 +119,7 @@ function onCase(actor: Actor, caseId: string, from: readonly string[], change: (
   });
 }
 
-type Assignment = { type: string; department: string; severity: string; officerId: string };
+type Assignment = { type: string; department: string; severity: string; officerId: string; deadlineUrgent?: boolean };
 
 /** Confirms what the case is and gives it to a field officer, with its own copy of the rules for that type. */
 export function assignCase(actor: Actor, caseId: string, a: Assignment, address: string) {
@@ -122,16 +133,31 @@ export function assignCase(actor: Actor, caseId: string, a: Assignment, address:
          AND u.department::text = ${a.department} AND w.ward = ${c.ward}::ward_code`;
     if (!type || !officer || !(SEVERITIES as readonly string[]).includes(a.severity)) return false;
 
-    // The deadline counts from filing, so time spent waiting here counts too.
+    const deadlineUrgent = Boolean(a.deadlineUrgent);
+    const effectiveHours = deadlineUrgent ? Math.max(1, Math.floor(type.deadline_hours / 2)) : type.deadline_hours;
+
+    // The deadline counts from filing (K2), and re-assignment clears overdue_at only if the new deadline is still ahead (D51).
     await sql`UPDATE complaints SET status = 'assigned', type = ${a.type}::complaint_type_code,
                 department = ${a.department}::department_code, severity = ${a.severity}::severity,
                 officer_id = ${a.officerId}, assigned_at = now(), checklist = ${type.checklist},
-                deadline_at = created_at + make_interval(hours => ${type.deadline_hours}), hold_reason = NULL,
-                return_reason = NULL, ward_return_reason = NULL
+                deadline_hours = ${effectiveHours}, deadline_urgent = ${deadlineUrgent},
+                deadline_at = created_at + make_interval(hours => ${effectiveHours}),
+                overdue_at = CASE
+                  WHEN created_at + make_interval(hours => ${effectiveHours}) > now() THEN NULL
+                  ELSE overdue_at
+                END,
+                hold_reason = NULL, return_reason = NULL, ward_return_reason = NULL
               WHERE id = ${caseId}`;
     await record(sql, {
       actor, action: 'case_assigned', target: c.tracking_number, address,
-      new: { type: a.type, department: a.department, severity: a.severity, officer: officer.staff_id },
+      new: {
+        type: a.type,
+        department: a.department,
+        severity: a.severity,
+        officer: officer.staff_id,
+        deadline_hours: effectiveHours,
+        ...(deadlineUrgent && { deadline_urgent: true }),
+      },
     });
     return true;
   });
