@@ -61,10 +61,18 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
 
   const labelKeys = [
     'checklist', 'itemNote', 'inspectionPhotos', 'deletePhoto', 'remarks', 'severity', 'estimatedCost',
-    'supplierRef', 'inspectionReport', 'aiHookNotice', 'saveDraft', 'draftSavedMessage', 'submitInspection',
+    'supplierRef', 'inspectionReport', 'aiInspectionHeading', 'aiInspectionAdvisory', 'runAiDraft',
+    'runningAiDraft', 'aiDraftDoneMessage', 'aiDraftOffMessage', 'aiDraftFailedMessage', 'aiGapsHeading',
+    'aiNoGaps', 'aiDraftPreviewHeading', 'aiModelLabel', 'useAiDraft', 'aiDraftAppliedMessage',
+    'aiOverwriteConfirmPrompt', 'aiOverwriteConfirmAction', 'aiOverwriteCancelAction',
+    'saveDraft', 'draftSavedMessage', 'submitInspection',
     'returnCase', 'returnReason', 'caseInvalid', 'needPhoto', 'needInspectionPhoto', 'needReport',
     'tooManyPhotos', 'invalidCost', 'reasonNeeded', 'low', 'medium', 'high',
   ] as const;
+
+  const initialAiGaps = Array.isArray(c.inspection?.ai_gaps)
+    ? c.inspection.ai_gaps.filter((g): g is string => typeof g === 'string' && g.trim().length > 0)
+    : [];
 
   const completionLabelKeys = [
     'completionHeading', 'completionPhotosInput', 'completionNoteOptional', 'aiCompletionHookNotice',
@@ -212,6 +220,11 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
               estimatedCost: activeInspection?.estimated_cost ?? '0',
               supplierRef: activeInspection?.supplier_ref ?? '',
               report: activeInspection?.report ?? '',
+            }}
+            initialAi={{
+              gaps: initialAiGaps,
+              draft: c.inspection?.ai_draft ?? null,
+              model: c.inspection?.ai_model ?? null,
             }}
             showSupplierRef={isStreetlight}
             labels={Object.fromEntries(labelKeys.map((k) => [k, t(k)])) as Record<(typeof labelKeys)[number], string>}

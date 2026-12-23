@@ -4,7 +4,13 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { clientAddress, requireRole } from '@/lib/auth/staff';
 import { completeCase, type CompletionError } from '@/lib/completions';
-import { deleteDraftPhoto, returnCase, saveOrSubmitInspection } from '@/lib/inspections';
+import {
+  deleteDraftPhoto,
+  type InspectionAiStatus,
+  returnCase,
+  runInspectionDraft,
+  saveOrSubmitInspection,
+} from '@/lib/inspections';
 import { parsePhotoUploads } from '@/lib/photos';
 import { overrideCasePriority, type PriorityFormState } from '@/lib/priority';
 import { handleRuleFormAction, type RuleFormState } from '@/lib/rules';
@@ -12,6 +18,11 @@ import { handleRuleFormAction, type RuleFormState } from '@/lib/rules';
 export type InspectionFormState = {
   error?: 'caseInvalid' | 'needPhoto' | 'needInspectionPhoto' | 'needReport' | 'tooManyPhotos' | 'invalidCost';
   saved?: boolean;
+  aiRan?: boolean;
+  aiStatus?: InspectionAiStatus;
+  aiGaps?: string[];
+  aiDraft?: string | null;
+  aiModel?: string | null;
 };
 
 export type ReturnFormState = {
@@ -27,7 +38,8 @@ const text = (form: FormData, name: string) => String(form.get(name) ?? '').trim
 export async function inspect(_: InspectionFormState, form: FormData): Promise<InspectionFormState> {
   const staff = await requireRole('field_officer');
   const caseId = text(form, 'id');
-  const submit = text(form, 'intent') !== 'draft';
+  const intent = text(form, 'intent');
+  const submit = intent === 'submit';
 
   const photos = await parsePhotoUploads(form, 'photos');
   if (!photos) return { error: 'needPhoto' };
@@ -66,6 +78,21 @@ export async function inspect(_: InspectionFormState, form: FormData): Promise<I
   });
 
   if (!res.ok) return { error: res.error };
+
+  if (intent === 'ai_draft') {
+    const aiRes = await runInspectionDraft(staff, caseId);
+    revalidatePath('/field-officer');
+    revalidatePath(`/field-officer/${caseId}`);
+    if (!aiRes.ok) return { error: aiRes.error };
+    return {
+      saved: true,
+      aiRan: true,
+      aiStatus: aiRes.aiStatus,
+      aiGaps: aiRes.aiGaps,
+      aiDraft: aiRes.aiDraft,
+      aiModel: aiRes.aiModel,
+    };
+  }
 
   revalidatePath('/field-officer');
   revalidatePath(`/field-officer/${caseId}`);

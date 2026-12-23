@@ -186,6 +186,42 @@ createServer(async (req, res) => {
       });
     }
 
+    if (response_format?.json_schema?.name === 'inspection_draft') {
+      if (text.includes('FAIL_DRAFT')) {
+        return send(502, { error: { code: 502, message: 'inspection draft failed' } });
+      }
+      const isMarathiGaps = text.includes('Gaps language: Marathi');
+      const gaps = [];
+      if (text.includes('PHOTO_UNCLEAR')) {
+        gaps.push(
+          isMarathiGaps
+            ? 'पाहणी छायाचित्र अस्पष्ट आहे; समस्येचे स्पष्ट छायाचित्र जोडा.'
+            : 'Inspection photo is unclear; attach a clearer close-up of the defect.',
+        );
+      }
+      if (text.includes('COST_MISMATCH')) {
+        gaps.push(
+          isMarathiGaps
+            ? 'अंदाजित खर्च आणि तीव्रता यांचा तपशील तपासा.'
+            : 'Verify whether estimated cost matches the reported severity.',
+        );
+      }
+      const tracking = (text.match(/Tracking number:\s*(WP-\d{4}-\d+)/) || [])[1] || 'WP-0000-000000';
+      const sev = (text.match(/Officer severity:\s*(low|medium|high)/) || [])[1] || 'medium';
+      const sevMr = sev === 'high' ? 'जास्त' : sev === 'low' ? 'कमी' : 'मध्यम';
+      const cost = (text.match(/Estimated cost \(INR\):\s*([^\n]+)/) || [])[1] || '0';
+      const ruleMatches = [...text.matchAll(/- \[(?:accepted|suggested)\] ([^\s(]+)/g)].map((m) => m[1]);
+      const ruleClause = ruleMatches.length > 0 ? ` संदर्भ नियम: ${ruleMatches.join(', ')}.` : '';
+      const draftMr =
+        `प्रकरण क्रमांक ${tracking} बाबत प्रत्यक्ष जागेवर पाहणी करण्यात आली. ` +
+        `तक्रारीच्या स्थितीची तीव्रता ${sevMr} असून अंदाजित खर्च ₹${cost} इतका नोंदवला आहे.${ruleClause} ` +
+        `पुढील आवश्यक दुरुस्ती कार्यवाहीसाठी अहवाल सादर केला आहे.`;
+      return send(200, {
+        model: 'mock/draft-model',
+        choices: [{ message: { role: 'assistant', content: JSON.stringify({ gaps, draft_mr: draftMr }) } }],
+      });
+    }
+
     if (text.includes('FAIL_FLAGS')) return send(502, { error: { code: 502, message: 'flag check failed' } });
 
     const upper = text.toUpperCase();

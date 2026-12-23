@@ -2,7 +2,10 @@
 import { record } from '@/lib/audit';
 import { SEVERITIES } from '@/lib/cases';
 import { db, transaction } from '@/lib/db';
-import { MAX_PHOTOS, type Photo, removePhotoFiles, writePhotos } from '@/lib/photos';
+import { getI18n } from '@/lib/i18n';
+import { generateInspectionDraft, hasOpenRouterKey } from '@/lib/openrouter';
+import { MAX_PHOTOS, type Photo, readPhotoDataUrl, removePhotoFiles, writePhotos } from '@/lib/photos';
+import { getComplaintRules } from '@/lib/rules';
 
 export const FIELD_TABS = {
   pending: ['assigned'],
@@ -393,9 +396,10 @@ export async function saveOrSubmitInspection(params: {
           const note = (input.notes[i] ?? '').trim().slice(0, 300);
           return { item, checked: Boolean(input.checks[i]), ...(note && { note }) };
         });
-        const remarks = input.remarks.trim().slice(0, 2000) || null;
-        const report = input.report.trim().slice(0, 4000) || null;
+        const remarks = input.remarks.replace(/\r\n/g, '\n').trim().slice(0, 2000) || null;
+        const report = input.report.replace(/\r\n/g, '\n').trim().slice(0, 4000) || null;
         const supplierRef = input.supplierRef?.trim().slice(0, 100) || null;
+        const normalizedAiDraft = draft?.ai_draft ? draft.ai_draft.replace(/\r\n/g, '\n').trim().slice(0, 4000) : null;
 
         let inspectionId: string;
         if (draft) {
@@ -440,7 +444,7 @@ export async function saveOrSubmitInspection(params: {
               photos: totalPhotos + prior,
               checklist_done: done,
               checklist_total: checklistResults.length,
-              ...(draft?.ai_draft !== null && draft?.ai_draft !== undefined && { ai_draft_edited: report !== draft.ai_draft }),
+              ...(normalizedAiDraft !== null && { ai_draft_edited: report !== normalizedAiDraft }),
             },
             address,
           });
@@ -513,4 +517,211 @@ export async function returnCase(actor: Actor, caseId: string, reason: string, a
 
   if (res.ok && res.removedPhotos.length > 0) await removePhotoFiles(res.removedPhotos, true);
   return res;
+}
+
+export type InspectionAiStatus = 'done' | 'off' | 'failed';
+export type InspectionAiResult =
+  | { ok: true; aiStatus: InspectionAiStatus; aiGaps: string[]; aiDraft: string | null; aiModel: string | null }
+  | { ok: false; error: 'caseInvalid' };
+
+function computeDeterministicGaps(params: {
+  checklist: string[];
+  checklistResults: ChecklistEntry[];
+  inspectionPhotosCount: number;
+  remarks: string | null;
+  estimatedCost: string | null;
+  supplierRef: string | null;
+  isStreetlight: boolean;
+  checklistItem: (english: string) => string;
+  t: (key: never, values?: Record<string, string | number>) => string;
+}): string[] {
+  const gaps: string[] = [];
+  for (const raw of params.checklist) {
+    const entry = params.checklistResults.find((x) => x.item === raw);
+    if (!entry?.checked) {
+      gaps.push(params.t('aiGapUncheckedItem' as never, { item: params.checklistItem(raw) }));
+    }
+  }
+  if (params.inspectionPhotosCount < 1) {
+    gaps.push(params.t('aiGapMissingPhoto' as never));
+  }
+  if (!params.remarks || !params.remarks.trim()) {
+    gaps.push(params.t('aiGapMissingRemarks' as never));
+  }
+  if (params.estimatedCost === null) {
+    gaps.push(params.t('aiGapMissingCost' as never));
+  }
+  if (params.isStreetlight && (!params.supplierRef || !params.supplierRef.trim())) {
+    gaps.push(params.t('aiGapMissingSupplierRef' as never));
+  }
+  return gaps;
+}
+
+function mergeUniqueGaps(deterministic: string[], ai: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const g of [...deterministic, ...ai]) {
+    const clean = g.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+/**
+ * Runs deterministic completeness checks (AI5) and optional multimodal OpenRouter drafting (AI5 + AI6)
+ * on the already-saved draft inspection outside any DB transaction (D69–D72, T1).
+ */
+export async function runInspectionDraft(actor: Actor, caseId: string): Promise<InspectionAiResult> {
+  if (!/^\d+$/.test(caseId)) return { ok: false, error: 'caseInvalid' };
+  const sql = db();
+  const wards = actor.wards.map((w) => w.code);
+
+  const [c] = await sql<{
+    id: string;
+    tracking_number: string;
+    status: string;
+    description: string | null;
+    description_en: string | null;
+    ward_name: string;
+    type: string;
+    type_name: string;
+    category_name: string;
+    department_name: string;
+    checklist: string[] | null;
+  }[]>`
+    SELECT c.id, c.tracking_number, c.status::text AS status, c.description, c.description_en,
+           w.name AS ward_name, c.type::text AS type,
+           coalesce(t.name, c.type::text) AS type_name,
+           coalesce(cat.name, '') AS category_name,
+           coalesce(d.name, c.department::text) AS department_name,
+           coalesce(c.checklist, '{}') AS checklist
+      FROM complaints c
+      JOIN wards w ON w.code = c.ward
+      LEFT JOIN complaint_types t ON t.code = c.type
+      LEFT JOIN categories cat ON cat.code = t.category
+      LEFT JOIN departments d ON d.code = c.department
+     WHERE c.id = ${caseId} AND c.officer_id = ${actor.id} AND c.ward::text = ANY(${wards})`;
+
+  if (!c || c.status !== 'assigned') return { ok: false, error: 'caseInvalid' };
+
+  const [draft] = await sql<{
+    id: string;
+    checklist_results: ChecklistEntry[];
+    remarks: string | null;
+    severity: string;
+    estimated_cost: string | null;
+    supplier_ref: string | null;
+    ai_draft: string | null;
+    ai_model: string | null;
+  }[]>`
+    SELECT id, checklist_results, remarks, severity::text AS severity, estimated_cost::text AS estimated_cost,
+           supplier_ref, ai_draft, ai_model
+      FROM inspections
+     WHERE complaint_id = ${caseId} AND officer_id = ${actor.id} AND submitted_at IS NULL
+     LIMIT 1`;
+
+  if (!draft) return { ok: false, error: 'caseInvalid' };
+
+  const [complaintPhotoRows, inspectionPhotoRows, rulesByCase, i18n] = await Promise.all([
+    sql<{ id: string; content_type: string }[]>`
+      SELECT id::text AS id, content_type FROM complaint_photos
+       WHERE complaint_id = ${caseId} AND kind = 'complaint'
+       ORDER BY created_at, id`,
+    sql<{ id: string; content_type: string }[]>`
+      SELECT p.id::text AS id, p.content_type
+        FROM complaint_photos p
+        JOIN inspections i ON i.id = p.inspection_id
+       WHERE p.complaint_id = ${caseId} AND p.kind = 'inspection'
+         AND (p.inspection_id = ${draft.id} OR i.submitted_at IS NOT NULL)
+       ORDER BY p.created_at, p.id`,
+    getComplaintRules([caseId]),
+    getI18n(),
+  ]);
+
+  const isStreetlight = c.type === 'light_not_working' || c.type === 'dark_stretch_pole';
+  const checklist = c.checklist ?? [];
+  const checklistResults = Array.isArray(draft.checklist_results) ? draft.checklist_results : [];
+
+  const deterministicGaps = computeDeterministicGaps({
+    checklist,
+    checklistResults,
+    inspectionPhotosCount: inspectionPhotoRows.length,
+    remarks: draft.remarks,
+    estimatedCost: draft.estimated_cost,
+    supplierRef: draft.supplier_ref,
+    isStreetlight,
+    checklistItem: i18n.checklistItem,
+    t: i18n.t as never,
+  });
+
+  if (!hasOpenRouterKey()) {
+    await sql`
+      UPDATE inspections
+         SET ai_gaps = ${sql.json(deterministicGaps)}, updated_at = now()
+       WHERE id = ${draft.id} AND submitted_at IS NULL`;
+    return { ok: true, aiStatus: 'off', aiGaps: deterministicGaps, aiDraft: draft.ai_draft, aiModel: draft.ai_model };
+  }
+
+  try {
+    const [complaintPhotos, inspectionPhotos] = await Promise.all([
+      Promise.all(complaintPhotoRows.map((p) => readPhotoDataUrl(p.id, p.content_type))),
+      Promise.all(inspectionPhotoRows.map((p) => readPhotoDataUrl(p.id, p.content_type))),
+    ]);
+
+    const checklistForModel = checklist.map((item) => {
+      const entry = checklistResults.find((x) => x.item === item);
+      return { item, checked: Boolean(entry?.checked), ...(entry?.note && { note: entry.note }) };
+    });
+
+    const rulesForModel = (rulesByCase[caseId] ?? []).map((r) => ({
+      ruleKey: r.rule_key,
+      documentTitle: r.document_title,
+      section: r.section,
+      kind: r.kind,
+      status: r.status,
+      summary: r.summary,
+    }));
+
+    const generated = await generateInspectionDraft({
+      trackingNumber: c.tracking_number,
+      typeName: c.type_name,
+      categoryName: c.category_name,
+      departmentName: c.department_name,
+      wardName: c.ward_name,
+      description: c.description,
+      descriptionEn: c.description_en,
+      severity: draft.severity,
+      estimatedCost: draft.estimated_cost,
+      supplierRef: draft.supplier_ref,
+      isStreetlight,
+      remarks: draft.remarks,
+      checklist: checklistForModel,
+      rules: rulesForModel,
+      complaintPhotos,
+      inspectionPhotos,
+      gapsLang: i18n.lang,
+    });
+
+    const mergedGaps = mergeUniqueGaps(deterministicGaps, generated.gaps);
+    await sql`
+      UPDATE inspections
+         SET ai_gaps = ${sql.json(mergedGaps)},
+             ai_draft = ${generated.draftMr},
+             ai_model = ${generated.model},
+             updated_at = now()
+       WHERE id = ${draft.id} AND submitted_at IS NULL`;
+
+    return { ok: true, aiStatus: 'done', aiGaps: mergedGaps, aiDraft: generated.draftMr, aiModel: generated.model };
+  } catch (error) {
+    console.error('inspection draft AI failed:', error instanceof Error ? error.message : error);
+    await sql`
+      UPDATE inspections
+         SET ai_gaps = ${sql.json(deterministicGaps)}, updated_at = now()
+       WHERE id = ${draft.id} AND submitted_at IS NULL`;
+    return { ok: true, aiStatus: 'failed', aiGaps: deterministicGaps, aiDraft: draft.ai_draft, aiModel: draft.ai_model };
+  }
 }

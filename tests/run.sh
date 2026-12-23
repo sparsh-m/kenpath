@@ -15,6 +15,7 @@ docker compose exec -T db psql -U postgres -d wardpravah -f - < db/tests/data_mo
 python3 tests/filing.py
 python3 tests/routing.py
 python3 tests/inspection.py
+python3 tests/draft.py
 python3 tests/ward.py
 python3 tests/closure.py
 python3 tests/deadlines.py
