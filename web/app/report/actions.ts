@@ -65,7 +65,7 @@ export async function submitComplaint(_: ReportState, form: FormData): Promise<R
   if (!ward) return { error: 'outside' };
 
   const filed = await fileComplaint({
-    citizenId: citizen.id,
+    by: { citizenId: citizen.id },
     description,
     lng,
     lat,

@@ -3,7 +3,8 @@ import type postgres from 'postgres';
 export type AuditAction =
   | 'signed_in' | 'signed_out' | 'wrong_password' | 'sign_in_refused' | 'account_blocked' | 'token_reused'
   | 'password_changed' | 'password_reset' | 'account_created' | 'account_activated' | 'account_deactivated'
-  | 'complaint_filed' | 'type_suggested';
+  | 'complaint_filed' | 'type_suggested'
+  | 'complaint_registered' | 'case_assigned' | 'case_held' | 'case_resumed' | 'case_flagged';
 
 export type AuditEntry = {
   actor: { id: string; staffId: string } | null;

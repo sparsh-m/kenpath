@@ -1,5 +1,129 @@
-import { RoleHome } from '../role-home';
+import Link from 'next/link';
+import { requireRole } from '@/lib/auth/staff';
+import { countCases, FLAG_REASONS, listCases, officersFor, SEVERITIES, TABS, type CaseRow, type Tab } from '@/lib/cases';
+import { db } from '@/lib/db';
+import { getI18n } from '@/lib/i18n';
+import { button } from '../ui';
+import { Deck, type Card } from './deck';
 
-export default function Page() {
-  return <RoleHome role="complaint_officer" />;
+const TAB_LABELS = { queue: 'tabQueue', held: 'tabHeld', flagged: 'tabFlagged', assigned: 'tabAssigned' } as const;
+
+export default async function ComplaintOfficer({ searchParams }: { searchParams: Promise<{ tab?: string; registered?: string }> }) {
+  const staff = await requireRole('complaint_officer');
+  const { t, name, lang } = await getI18n();
+  const params = await searchParams;
+  const tab: Tab = params.tab && Object.hasOwn(TABS, params.tab) ? (params.tab as Tab) : 'queue';
+  const wards = staff.wards.map((w) => w.code);
+  const sql = db();
+  const [rows, counts, types, departments, wardRows] = await Promise.all([
+    listCases(wards, tab),
+    countCases(wards),
+    sql<{ code: string; name: string; department: string }[]>`SELECT code, name, department FROM complaint_types ORDER BY code`,
+    sql<{ code: string; name: string }[]>`SELECT code, name FROM departments WHERE NOT outside_agency ORDER BY code`,
+    sql<{ code: string; name: string }[]>`SELECT code, name FROM wards`,
+  ]);
+  const officers = tab === 'queue' && rows.length ? await officersFor(rows.map((r) => r.id)) : {};
+
+  const typeName = new Map(types.map((x) => [x.code, name('complaint_types', x.code, x.name)]));
+  const wardName = new Map(wardRows.map((w) => [w.code, name('wards', w.code, w.name)]));
+  const departmentOfType = Object.fromEntries(types.map((x) => [x.code, x.department]));
+  // Digits stay 0-9 in Marathi as well.
+  const time = new Intl.DateTimeFormat(lang === 'mr' ? 'mr-IN-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
+
+  const urgency = (r: CaseRow): Card['urgency'] => {
+    if (r.urgency === null) return { level: null, label: t('notRated') };
+    const level = r.urgency >= 0.67 ? 'high' : r.urgency >= 0.34 ? 'medium' : 'low';
+    return { level, label: `${t('urgency')}: ${t(level)}${r.urgency_model === 'demo' ? ` (${t('demoValue')})` : ''}` };
+  };
+
+  const cards: Card[] = rows.map((r) => ({
+    id: r.id,
+    number: r.tracking_number,
+    lng: r.lng,
+    lat: r.lat,
+    photos: r.photos,
+    title: r.type ? typeName.get(r.type)! : r.suggested_type ? `${t('suggested')}: ${typeName.get(r.suggested_type)}` : t('typeNotKnown'),
+    ward: wardName.get(r.ward)!,
+    filed: time.format(r.created_at),
+    urgency: urgency(r),
+    source: t(r.source),
+    description: r.description,
+    contact: r.phone || r.caller_name ? [r.caller_name, r.phone].filter(Boolean).join(' · ') : null,
+    facts: [
+      r.status === 'returned' && t('returnedCase'),
+      r.accuracy_m !== null && t('accuracy', { n: r.accuracy_m }),
+      r.severity && `${t('severity')}: ${t(r.severity as 'low')}`,
+      r.officer && `${t('fieldOfficer')}: ${r.officer}`,
+      r.deadline_at && `${t('deadline')}: ${time.format(r.deadline_at)}`,
+      r.hold_reason && r.status === 'on_hold' && `${t('holdReason')}: ${r.hold_reason}`,
+      r.flag_reason && `${t('flagReason')}: ${t(r.flag_reason)} · ${r.flag_note}`,
+    ].filter((f): f is string => Boolean(f)),
+    form:
+      tab === 'queue'
+        ? {
+            type: r.suggested_type ?? '',
+            severity: r.suggested_severity ?? '',
+            department: departmentOfType,
+            officers: (officers[r.id] ?? []).map((o) => ({
+              id: o.id,
+              department: o.department,
+              label: `${o.label} (${t('openCases', { n: o.open })}${o.metres === null ? '' : `, ${t('kmAway', { n: (o.metres / 1000).toFixed(1) })}`})`,
+            })),
+          }
+        : null,
+    canResume: tab === 'held',
+    canFlag: tab === 'queue' || tab === 'held',
+  }));
+
+  const options = <K extends Parameters<typeof t>[0]>(keys: readonly K[]) => keys.map((k) => ({ value: k, label: t(k) }));
+  const labelKeys = ['previous', 'next', 'details', 'photo', 'noPhoto', 'mapFailed', 'type', 'chooseType', 'department', 'severity',
+    'fieldOfficer', 'noOfficer', 'assign', 'holdCase', 'holdReason', 'resume', 'flagCase', 'flagReason', 'flagNote', 'caseInvalid',
+    'reasonNeeded'] as const;
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold">{t('complaint_officer')}</h1>
+        <Link href="/complaint-officer/new" prefetch={false} className={`${button} flex items-center`}>
+          {t('registerComplaint')}
+        </Link>
+      </div>
+      <p className="text-sm text-slate-600">
+        {t('yourWards')}: {staff.wards.map((w) => wardName.get(w.code)).join(', ')}
+      </p>
+      {params.registered && /^WP-\d{4}-\d+$/.test(params.registered) && (
+        <p role="status" className="mt-2 rounded-md border border-green-300 bg-green-50 px-3 py-2">
+          {t('registered')} <strong>{params.registered}</strong>
+        </p>
+      )}
+      <nav className="mt-3 flex flex-wrap gap-2">
+        {(Object.keys(TABS) as Tab[]).map((k) => (
+          <Link
+            key={k}
+            href={`/complaint-officer?tab=${k}`}
+            prefetch={false}
+            aria-current={k === tab ? 'page' : undefined}
+            className="rounded-full border border-slate-300 bg-white px-4 py-2 aria-[current=page]:border-slate-900 aria-[current=page]:bg-slate-900 aria-[current=page]:text-white"
+          >
+            {t(TAB_LABELS[k])} ({counts[k]})
+          </Link>
+        ))}
+      </nav>
+      {cards.length === 0 ? (
+        <p className="mt-6 text-slate-600">{t('noCases')}</p>
+      ) : (
+        <Deck
+          key={tab}
+          cards={cards}
+          labels={Object.fromEntries(labelKeys.map((k) => [k, t(k)])) as Record<(typeof labelKeys)[number], string>}
+          lists={{
+            types: types.map((x) => ({ value: x.code, label: typeName.get(x.code)! })),
+            departments: departments.map((d) => ({ value: d.code, label: name('departments', d.code, d.name) })),
+            severities: options(SEVERITIES),
+            reasons: options(FLAG_REASONS),
+          }}
+        />
+      )}
+    </>
+  );
 }

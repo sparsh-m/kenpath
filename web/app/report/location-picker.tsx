@@ -10,7 +10,7 @@ type Labels = Record<'locationLabel' | 'locating' | 'locationFound' | 'tapMap' |
 const MUMBAI: [number, number] = [72.8777, 19.076];
 
 /** Takes the location from the phone. Only if that fails can a point be tapped on the map. */
-export function LocationPicker({ labels }: { labels: Labels }) {
+export function LocationPicker({ labels, byTapOnly = false }: { labels: Labels; byTapOnly?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<Place | null>(null);
   const [status, setStatus] = useState<keyof Labels>('locating');
@@ -30,7 +30,8 @@ export function LocationPicker({ labels }: { labels: Labels }) {
       tapping = true;
       setStatus('tapMap');
     };
-    if (!navigator.geolocation) byHand();
+    // An officer registering someone else's complaint is not standing where the problem is.
+    if (byTapOnly || !navigator.geolocation) byHand();
     else {
       navigator.geolocation.getCurrentPosition(
         ({ coords }) => {
@@ -91,7 +92,7 @@ export function LocationPicker({ labels }: { labels: Labels }) {
       gone = true;
       map?.remove();
     };
-  }, []);
+  }, [byTapOnly]);
 
   return (
     <div>

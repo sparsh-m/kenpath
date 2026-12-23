@@ -96,6 +96,28 @@ try {
     }
     console.log(`Added ${points.length} demo complaints.`);
   }
+  // So that the officer's screen has something to order and each list has a case. The urgency
+  // values are invented and marked 'demo'; the decision model did not give them.
+  await sql`
+    UPDATE complaints c SET urgency = (c.id * 37 % 100) / 100.0, urgency_model = 'demo'
+      FROM users u WHERE u.id = c.citizen_id AND u.whatsapp_number LIKE '+9190000000__' AND c.urgency IS NULL`;
+  const [{ staged }] = await sql`SELECT count(*)::int AS staged FROM complaints WHERE status <> 'filed'`;
+  if (staged === 0) {
+    await sql`
+      UPDATE complaints c SET status = 'assigned', type = 'pothole', department = 'roads_traffic', severity = 'medium',
+             officer_id = u.id, assigned_at = now(), checklist = cat.checklist,
+             deadline_at = c.created_at + make_interval(hours => t.deadline_hours)
+        FROM users u, complaint_types t JOIN categories cat ON cat.code = t.category
+       WHERE u.staff_id = 'FO001' AND t.code = 'pothole'
+         AND c.id IN (SELECT id FROM complaints WHERE urgency_model = 'demo' AND ward = 'K/W' AND status = 'filed'
+                       AND description LIKE 'रस्त्यावर%' ORDER BY id LIMIT 1)`;
+    await sql`
+      UPDATE complaints SET status = 'on_hold', hold_reason = 'Exact spot not clear; ring the citizen.'
+       WHERE id IN (SELECT id FROM complaints WHERE urgency_model = 'demo' AND ward = 'K/W' AND status = 'filed' ORDER BY id LIMIT 1)`;
+    await sql`
+      UPDATE complaints SET status = 'flagged', flag_reason = 'other_agency', flag_note = 'Looks like a railway premises.'
+       WHERE id IN (SELECT id FROM complaints WHERE urgency_model = 'demo' AND ward = 'K/W' AND status = 'filed' ORDER BY id LIMIT 1)`;
+  }
   console.log(`Demo staff are present; their password is ${PASSWORD}.`);
 } finally {
   await sql.end();

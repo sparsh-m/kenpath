@@ -1,6 +1,6 @@
 # WardPravah
 
-A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules), staff sign-in with roles, an administrator panel with an audit log, citizen complaint filing, and a screen listing the complaint types, all in Marathi and English. Officers cannot work on complaints yet.
+A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules), staff sign-in with roles, an administrator panel with an audit log, citizen complaint filing, routing by the Complaint Officer, and a screen listing the complaint types, all in Marathi and English. Field and Ward Officers cannot work on cases yet.
 
 ## Run
 
@@ -46,6 +46,12 @@ At `/report`, a citizen signs in with a mobile number, adds 1 to 3 photos and an
 - With `OPENROUTER_API_KEY` set, the Jev decision model then suggests the complaint type. The suggestion decides nothing, and filing works without it. The photos and description are sent to OpenRouter.
 - Map tiles come from [OpenStreetMap](https://operations.osmfoundation.org/policies/tiles/), whose free tiles are only for light use.
 - Phones give their location only to pages served over HTTPS or from the device itself.
+
+## Routing
+
+Sign in as `CO001`. Complaints in the officer's wards appear as cards, most urgent first. Slide through them, open one, then assign it to a Field Officer, put it on hold, or flag it for the Ward Officer. The Complaint Officer cannot close a case. Complaints from walk-ins and callers are registered at `/complaint-officer/new`.
+
+- With `OPENROUTER_API_KEY` set, Jev also suggests a severity, which orders the queue. The urgency shown on seeded complaints is invented and labelled "demo value".
 
 ## Audit log
 
