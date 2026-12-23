@@ -3,3 +3,12 @@
 @theme inline {
   --font-sans: var(--font-devanagari), ui-sans-serif, system-ui, sans-serif;
 }
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

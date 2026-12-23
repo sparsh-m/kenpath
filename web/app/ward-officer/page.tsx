@@ -75,10 +75,12 @@ export default async function WardOfficer({
 
   return (
     <>
-      <h1 className="text-2xl font-bold">{t('ward_officer')}</h1>
-      <p className="text-sm text-slate-600">
-        {t('yourWards')}: {staff.wards.map((w) => wardName.get(w.code) ?? w.name).join(', ')}
-      </p>
+      <div className="space-y-1">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t('ward_officer')}</h1>
+        <p className="text-sm text-slate-600">
+          {t('yourWards')}: {staff.wards.map((w) => wardName.get(w.code) ?? w.name).join(', ')}
+        </p>
+      </div>
 
       <WardNav
         active="cases"
@@ -87,19 +89,19 @@ export default async function WardOfficer({
       />
 
       {banners.map((b) => (
-        <p key={`${b.text}-${b.key}`} role="status" className={`mt-2 rounded-md border px-3 py-2 ${b.cls}`}>
+        <p key={`${b.text}-${b.key}`} role="status" className={`mt-4 rounded-lg border px-4 py-2 text-sm ${b.cls}`}>
           {b.text} <strong>{b.key}</strong>
         </p>
       ))}
 
-      <nav className="mt-3 flex flex-wrap gap-2">
+      <nav className="mt-6 flex flex-wrap gap-2">
         {(Object.keys(WARD_TABS) as WardTab[]).map((k) => (
           <Link
             key={k}
             href={`/ward-officer?tab=${k}`}
             prefetch={false}
             aria-current={k === tab ? 'page' : undefined}
-            className="rounded-full border border-slate-300 bg-white px-4 py-2 aria-[current=page]:border-slate-900 aria-[current=page]:bg-slate-900 aria-[current=page]:text-white"
+            className="inline-flex min-h-10 items-center rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50 aria-[current=page]:border-slate-900 aria-[current=page]:bg-slate-900 aria-[current=page]:text-white"
           >
             {t(TAB_LABELS[k])} ({counts[k]})
           </Link>
@@ -107,9 +109,9 @@ export default async function WardOfficer({
       </nav>
 
       {rows.length === 0 ? (
-        <p className="mt-6 text-slate-600">{t('noCases')}</p>
+        <p className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">{t('noCases')}</p>
       ) : (
-        <ol className="mt-4 space-y-3">
+        <ol className="mt-6 space-y-4">
           {rows.map((r) => {
             const u = formatPriorityBadge(r, t as never);
             const timeLeft = r.status !== 'rejected' && r.status !== 'closed' ? formatTimeLeft(r.time_left_seconds, r.overdue, t as never) : null;
@@ -120,50 +122,50 @@ export default async function WardOfficer({
                 : t('typeNotKnown');
             return (
               <li key={r.id}>
-                <article id={r.tracking_number} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-                  <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start">
+                <article id={r.tracking_number} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                  <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:p-6">
                     {r.photos.length > 0 ? (
                       // eslint-disable-next-line @next/next/no-img-element -- private file served after ward check
                       <img
                         src={`/photos/${r.photos[0]}`}
                         alt={t('photo')}
                         loading="lazy"
-                        className="h-28 w-full shrink-0 rounded-md bg-slate-100 object-cover sm:w-28"
+                        className="h-28 w-full shrink-0 rounded-lg bg-slate-100 object-cover sm:w-28"
                       />
                     ) : (
-                      <p className="flex h-28 w-full shrink-0 items-center justify-center rounded-md bg-slate-100 text-xs text-slate-500 sm:w-28">
+                      <p className="flex h-28 w-full shrink-0 items-center justify-center rounded-lg bg-slate-100 text-xs font-medium text-slate-600 sm:w-28">
                         {t('noPhoto')}
                       </p>
                     )}
-                    <div className="min-w-0 flex-1 space-y-1">
+                    <div className="min-w-0 flex-1 space-y-2">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         {r.overdue && (
-                          <span className="rounded-full bg-red-600 px-2.5 py-0.5 font-semibold text-white">{t('overdue')}</span>
+                          <span className="rounded-full bg-red-600 px-2.5 py-1 font-semibold text-white">{t('overdue')}</span>
                         )}
-                        <span className={`rounded-full px-2.5 py-0.5 ${URGENCY_STYLE[u.level ?? 'low']}`}>{u.label}</span>
+                        <span className={`rounded-full px-2.5 py-1 font-medium ${URGENCY_STYLE[u.level ?? 'low']}`}>{u.label}</span>
                         {r.flag_reason && tab === 'flagged' && (
-                          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900">
+                          <span className="rounded-full bg-amber-100 px-2.5 py-1 font-medium text-amber-950">
                             {t('flagReason')}: {t(r.flag_reason)}
                           </span>
                         )}
                         {tab === 'completions' && r.completion_ai_improvement && (
-                          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900">
+                          <span className="rounded-full bg-amber-100 px-2.5 py-1 font-medium text-amber-950">
                             {t('aiImprovementLabel')}: {t(`aiVerdict_${r.completion_ai_improvement}` as never)}
                           </span>
                         )}
                         {tab === 'completions' && r.completion_has_ai14_flags && (
-                          <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-red-800">{t('photoAuthenticityFlaggedBadge')}</span>
+                          <span className="rounded-full bg-red-100 px-2.5 py-1 font-medium text-red-900">{t('photoAuthenticityFlaggedBadge')}</span>
                         )}
                         {r.decision && tab === 'decided' && (
-                          <span className={`rounded-full px-2.5 py-0.5 ${DECISION_STYLE[r.decision]}`}>
+                          <span className={`rounded-full px-2.5 py-1 font-medium ${DECISION_STYLE[r.decision]}`}>
                             {t(`decision_${r.decision}`)}
                           </span>
                         )}
                         {tab === 'decided' && r.status === 'closed' && r.has_completion && (
-                          <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-green-800">{t('status_closed')}</span>
+                          <span className="rounded-full bg-green-100 px-2.5 py-1 font-medium text-green-900">{t('status_closed')}</span>
                         )}
                       </div>
-                      <h2 className="text-lg font-bold">{title}</h2>
+                      <h2 className="text-lg font-bold tracking-tight text-slate-900">{title}</h2>
                       <p className="text-sm text-slate-600">
                         {r.tracking_number} · {wardName.get(r.ward) ?? r.ward}
                         {r.department ? ` · ${deptName.get(r.department) ?? r.department}` : ''}

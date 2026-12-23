@@ -16,16 +16,24 @@ export default async function Done({ searchParams }: { searchParams: Promise<{ n
   const { t, name } = await getI18n();
 
   return (
-    <>
-      <h1 className="text-2xl font-bold">{t('filedHeading')}</h1>
-      <p className="mt-3">{t('trackingNumber')}</p>
-      <p className="text-3xl font-bold">{complaint.tracking_number}</p>
-      <p className="mt-3">
-        {t('filedWard')}: {name('wards', complaint.ward, complaint.ward_name)}
-      </p>
-      <Link href="/report" prefetch={false} className="mt-4 inline-block underline">
-        {t('reportAnother')}
-      </Link>
-    </>
+    <div className="mx-auto max-w-md py-4 sm:py-8">
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t('filedHeading')}</h1>
+        <div className="mt-6 space-y-1">
+          <p className="text-xs font-medium uppercase tracking-wide text-slate-600">{t('trackingNumber')}</p>
+          <p className="text-3xl font-bold tabular-nums tracking-tight text-slate-900">{complaint.tracking_number}</p>
+        </div>
+        <p className="mt-4 text-sm text-slate-700">
+          {t('filedWard')}: <strong className="font-semibold text-slate-900">{name('wards', complaint.ward, complaint.ward_name)}</strong>
+        </p>
+        <Link
+          href="/report"
+          prefetch={false}
+          className="mt-6 inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white transition hover:bg-slate-800"
+        >
+          {t('reportAnother')}
+        </Link>
+      </div>
+    </div>
   );
 }

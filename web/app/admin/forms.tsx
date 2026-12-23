@@ -34,34 +34,36 @@ type CreateProps = {
 export function CreateStaffForm({ labels, messages, roles, departments, wards }: CreateProps) {
   const [state, action, pending] = useActionState<AdminState, FormData>(createStaff, {});
   return (
-    <form action={action} className="space-y-3">
+    <form action={action} className="space-y-4">
       <Result state={state} messages={messages} />
-      <label className="block">
-        {labels.staffId}
-        <input name="staffId" required pattern="[A-Za-z0-9]{3,16}" autoComplete="off" className={field} />
-      </label>
-      <label className="block">
-        {labels.name}
-        <input name="name" required maxLength={100} autoComplete="off" className={field} />
-      </label>
-      {([['role', roles], ['department', departments]] as const).map(([name, options]) => (
-        <label key={name} className="block">
-          {labels[name]}
-          <select name={name} className={field}>
-            {options.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="block text-sm font-medium text-slate-800">
+          {labels.staffId}
+          <input name="staffId" required pattern="[A-Za-z0-9]{3,16}" autoComplete="off" className={field} />
         </label>
-      ))}
+        <label className="block text-sm font-medium text-slate-800">
+          {labels.name}
+          <input name="name" required maxLength={100} autoComplete="off" className={field} />
+        </label>
+        {([['role', roles], ['department', departments]] as const).map(([name, options]) => (
+          <label key={name} className="block text-sm font-medium text-slate-800">
+            {labels[name]}
+            <select name={name} className={field}>
+              {options.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+      </div>
       <fieldset>
-        <legend>{labels.wards}</legend>
-        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+        <legend className="text-sm font-medium text-slate-800">{labels.wards}</legend>
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
           {wards.map((w) => (
-            <label key={w.value} className="flex min-h-8 items-center gap-1">
-              <input type="checkbox" name="wards" value={w.value} />
+            <label key={w.value} className="flex min-h-8 items-center gap-2 text-sm text-slate-800">
+              <input type="checkbox" name="wards" value={w.value} className="h-4 w-4 rounded border-slate-300" />
               {w.label}
             </label>
           ))}
@@ -87,11 +89,11 @@ export function StaffList({ rows, labels, messages }: ListProps) {
   return (
     <div className="space-y-2">
       <Result state={state} messages={messages} />
-      <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+      <ul className="divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white shadow-sm">
         {rows.map((row) => (
-          <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-            <div>
-              <p className="font-semibold">{row.heading}</p>
+          <li key={row.id} className="flex flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
+            <div className="space-y-1">
+              <p className="font-semibold text-slate-900">{row.heading}</p>
               <p className="text-sm text-slate-600">{row.detail}</p>
             </div>
             {!row.self && (

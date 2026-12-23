@@ -46,40 +46,42 @@ export default async function FieldOfficer({
 
   return (
     <>
-      <h1 className="text-2xl font-bold">{t('field_officer')}</h1>
-      <p className="text-sm text-slate-600">
-        {t('yourWards')}: {staff.wards.map((w) => wardName.get(w.code) ?? w.name).join(', ')}
-      </p>
+      <div className="space-y-1">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t('field_officer')}</h1>
+        <p className="text-sm text-slate-600">
+          {t('yourWards')}: {staff.wards.map((w) => wardName.get(w.code) ?? w.name).join(', ')}
+        </p>
+      </div>
 
       {params.submitted && /^WP-\d{4}-\d+$/.test(params.submitted) && (
-        <p role="status" className="mt-2 rounded-md border border-green-300 bg-green-50 px-3 py-2">
+        <p role="status" className="mt-4 rounded-lg border border-green-300 bg-green-50 px-4 py-2 text-sm text-green-950">
           {t('inspectionSubmittedBanner')} <strong>{params.submitted}</strong>
         </p>
       )}
       {params.returned && /^WP-\d{4}-\d+$/.test(params.returned) && (
-        <p role="status" className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2">
+        <p role="status" className="mt-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-950">
           {t('caseReturnedBanner')} <strong>{params.returned}</strong>
         </p>
       )}
       {params.closed && /^WP-\d{4}-\d+$/.test(params.closed) && (
-        <p role="status" className="mt-2 rounded-md border border-green-300 bg-green-50 px-3 py-2">
+        <p role="status" className="mt-4 rounded-lg border border-green-300 bg-green-50 px-4 py-2 text-sm text-green-950">
           {t('caseClosedBanner')} <strong>{params.closed}</strong>
         </p>
       )}
       {params.held && /^WP-\d{4}-\d+$/.test(params.held) && (
-        <p role="status" className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2">
+        <p role="status" className="mt-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-950">
           {t('completionHeldBanner')} <strong>{params.held}</strong>
         </p>
       )}
 
-      <nav className="mt-3 flex flex-wrap gap-2">
+      <nav className="mt-6 flex flex-wrap gap-2">
         {(Object.keys(FIELD_TABS) as FieldTab[]).map((k) => (
           <Link
             key={k}
             href={`/field-officer?tab=${k}`}
             prefetch={false}
             aria-current={k === tab ? 'page' : undefined}
-            className="rounded-full border border-slate-300 bg-white px-4 py-2 aria-[current=page]:border-slate-900 aria-[current=page]:bg-slate-900 aria-[current=page]:text-white"
+            className="inline-flex min-h-10 items-center rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50 aria-[current=page]:border-slate-900 aria-[current=page]:bg-slate-900 aria-[current=page]:text-white"
           >
             {t(TAB_LABELS[k])} ({counts[k]})
           </Link>
@@ -87,55 +89,55 @@ export default async function FieldOfficer({
       </nav>
 
       {rows.length === 0 ? (
-        <p className="mt-6 text-slate-600">{t('noCases')}</p>
+        <p className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">{t('noCases')}</p>
       ) : (
-        <ol className="mt-4 space-y-3">
+        <ol className="mt-6 space-y-4">
           {rows.map((r) => {
             const u = formatPriorityBadge(r, t as never);
             const timeLeft = r.status !== 'rejected' && r.status !== 'closed' ? formatTimeLeft(r.time_left_seconds, r.overdue, t as never) : null;
             return (
               <li key={r.id}>
-                <article id={r.tracking_number} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-                  <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start">
+                <article id={r.tracking_number} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                  <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:p-6">
                     {r.photos.length > 0 ? (
                       // eslint-disable-next-line @next/next/no-img-element -- private file served after ward & assignment check
                       <img
                         src={`/photos/${r.photos[0]}`}
                         alt={t('photo')}
                         loading="lazy"
-                        className="h-28 w-full shrink-0 rounded-md bg-slate-100 object-cover sm:w-28"
+                        className="h-28 w-full shrink-0 rounded-lg bg-slate-100 object-cover sm:w-28"
                       />
                     ) : (
-                      <p className="flex h-28 w-full shrink-0 items-center justify-center rounded-md bg-slate-100 text-xs text-slate-500 sm:w-28">
+                      <p className="flex h-28 w-full shrink-0 items-center justify-center rounded-lg bg-slate-100 text-xs font-medium text-slate-600 sm:w-28">
                         {t('noPhoto')}
                       </p>
                     )}
-                    <div className="min-w-0 flex-1 space-y-1">
+                    <div className="min-w-0 flex-1 space-y-2">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         {r.overdue && (
-                          <span className="rounded-full bg-red-600 px-2.5 py-0.5 font-semibold text-white">{t('overdue')}</span>
+                          <span className="rounded-full bg-red-600 px-2.5 py-1 font-semibold text-white">{t('overdue')}</span>
                         )}
-                        <span className={`rounded-full px-2.5 py-0.5 ${URGENCY_STYLE[u.level ?? 'low']}`}>{u.label}</span>
+                        <span className={`rounded-full px-2.5 py-1 font-medium ${URGENCY_STYLE[u.level ?? 'low']}`}>{u.label}</span>
                         {r.has_draft && tab === 'pending' && (
-                          <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-blue-800">{t('draftSaved')}</span>
+                          <span className="rounded-full bg-blue-100 px-2.5 py-1 font-medium text-blue-900">{t('draftSaved')}</span>
                         )}
                         {r.ward_return_reason && tab === 'pending' && (
-                          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900">{t('returnedByWard')}</span>
+                          <span className="rounded-full bg-amber-100 px-2.5 py-1 font-medium text-amber-950">{t('returnedByWard')}</span>
                         )}
                         {r.completion_proof === 'night_photo' && tab === 'approved' && (
-                          <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-indigo-900">{t('nightPhotoBadge')}</span>
+                          <span className="rounded-full bg-indigo-100 px-2.5 py-1 font-medium text-indigo-900">{t('nightPhotoBadge')}</span>
                         )}
                         {r.completion_return_reason && tab === 'approved' && (
-                          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900">{t('completionReturnedByWard')}</span>
+                          <span className="rounded-full bg-amber-100 px-2.5 py-1 font-medium text-amber-950">{t('completionReturnedByWard')}</span>
                         )}
                         {tab === 'submitted' && r.status === 'completion_review' && (
-                          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900">{t('status_completion_review')}</span>
+                          <span className="rounded-full bg-amber-100 px-2.5 py-1 font-medium text-amber-950">{t('status_completion_review')}</span>
                         )}
                         {tab === 'closed' && (
-                          <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-green-800">{t('status_closed')}</span>
+                          <span className="rounded-full bg-green-100 px-2.5 py-1 font-medium text-green-900">{t('status_closed')}</span>
                         )}
                       </div>
-                      <h2 className="text-lg font-bold">{typeName.get(r.type) ?? r.type}</h2>
+                      <h2 className="text-lg font-bold tracking-tight text-slate-900">{typeName.get(r.type) ?? r.type}</h2>
                       {r.ward_return_reason && tab === 'pending' && (
                         <p className="text-sm text-amber-900">
                           {t('wardReturnReason')}: {r.ward_return_reason}
@@ -175,9 +177,9 @@ export default async function FieldOfficer({
                           {t('closedAt')}: {time.format(r.closed_at)}
                         </p>
                       )}
-                      {r.description && <p className="line-clamp-2 text-sm">{r.description}</p>}
+                      {r.description && <p className="line-clamp-2 text-sm text-slate-800">{r.description}</p>}
                     </div>
-                    <Link href={`/field-officer/${r.id}`} prefetch={false} className={`${button} flex shrink-0 items-center justify-center`}>
+                    <Link href={`/field-officer/${r.id}`} prefetch={false} className={`${button} inline-flex shrink-0 items-center justify-center`}>
                       {tab === 'pending' ? t('inspectCase') : tab === 'approved' ? t('completeCase') : t('viewCase')}
                     </Link>
                   </div>

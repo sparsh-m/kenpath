@@ -49,51 +49,55 @@ export default async function Audit({ searchParams }: { searchParams: Promise<{ 
   const oldest = entries.at(-1)?.id;
 
   return (
-    <>
-      <Link href="/admin" prefetch={false} className="underline">
-        {t('back')}
-      </Link>
-      <h1 className="mt-2 text-2xl font-bold">{t('auditLog')}</h1>
-      {broken === null ? (
-        <p role="status" className="mt-2 rounded-md border border-green-300 bg-green-50 px-3 py-2">
-          {t('chainIntact')}
-        </p>
-      ) : (
-        <p role="alert" className={`mt-2 ${errorBox}`}>
-          {t('chainBroken', { n: broken })}
-        </p>
-      )}
-      {latest && (
-        <p className="mt-2 text-sm text-slate-600">
-          {t('latestChecksum', { n: latest.id })} <code className="break-all">{latest.checksum}</code>
-        </p>
-      )}
-      <ol className="mt-4 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+    <div className="mx-auto max-w-4xl space-y-6">
+      <div className="space-y-2">
+        <Link href="/admin" prefetch={false} className="inline-flex min-h-9 items-center text-sm font-medium text-slate-700 underline underline-offset-4 hover:text-slate-900">
+          {t('back')}
+        </Link>
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t('auditLog')}</h1>
+      </div>
+      <div className="space-y-2">
+        {broken === null ? (
+          <p role="status" className="rounded-lg border border-green-300 bg-green-50 px-4 py-2 text-sm text-green-950">
+            {t('chainIntact')}
+          </p>
+        ) : (
+          <p role="alert" className={errorBox}>
+            {t('chainBroken', { n: broken })}
+          </p>
+        )}
+        {latest && (
+          <p className="text-xs text-slate-600">
+            {t('latestChecksum', { n: latest.id })} <code className="break-all font-mono text-slate-700">{latest.checksum}</code>
+          </p>
+        )}
+      </div>
+      <ol className="divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white shadow-sm">
         {entries.map((e) => (
-          <li key={e.id} className="px-4 py-2">
-            <p>
-              <span className="text-slate-500">#{e.id}</span> <strong>{t(e.action)}</strong>
-              {e.target && ` · ${e.target}`}
+          <li key={e.id} className="space-y-1 px-4 py-4 sm:px-6">
+            <p className="text-sm">
+              <span className="tabular-nums text-slate-600">#{e.id}</span> <strong className="font-semibold text-slate-900">{t(e.action)}</strong>
+              {e.target && <span className="text-slate-700"> · {e.target}</span>}
             </p>
-            <p className="text-sm text-slate-600">
+            <p className="text-xs text-slate-600">
               {time.format(e.at)} · {actorLabel(e.actor)}
               {e.address && ` · ${e.address}`}
             </p>
             {Boolean(e.old_value || e.new_value) && (
-              <p className="text-sm break-all text-slate-600">
+              <p className="break-all text-xs text-slate-700">
                 {Boolean(e.old_value) && `${JSON.stringify(e.old_value)} → `}
                 {JSON.stringify(e.new_value)}
               </p>
             )}
-            <p className="text-xs break-all text-slate-400">{e.checksum}</p>
+            <p className="break-all font-mono text-xs text-slate-600">{e.checksum}</p>
           </li>
         ))}
       </ol>
       {oldest && Number(oldest) > 1 && (
-        <Link href={`/admin/audit?before=${oldest}`} prefetch={false} className="mt-3 inline-block underline">
+        <Link href={`/admin/audit?before=${oldest}`} prefetch={false} className="inline-flex min-h-10 items-center rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-900 transition hover:bg-slate-50">
           {t('olderEntries')}
         </Link>
       )}
-    </>
+    </div>
   );
 }

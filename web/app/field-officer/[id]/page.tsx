@@ -115,19 +115,19 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
           : '/field-officer';
 
   return (
-    <div className="space-y-6">
-      <Link href={backHref} prefetch={false} className="underline">
+    <div className="mx-auto max-w-4xl space-y-6">
+      <Link href={backHref} prefetch={false} className="inline-flex min-h-9 items-center text-sm font-medium text-slate-700 underline underline-offset-4 hover:text-slate-900">
         {t('back')}
       </Link>
 
-      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          {c.overdue && <span className="rounded-full bg-red-600 px-2.5 py-0.5 font-semibold text-white">{t('overdue')}</span>}
-          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">{priority.label}</span>
-          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">{c.tracking_number}</span>
-          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">{t(c.source)}</span>
+          {c.overdue && <span className="rounded-full bg-red-600 px-2.5 py-1 font-semibold text-white">{t('overdue')}</span>}
+          <span className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700">{priority.label}</span>
+          <span className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700">{c.tracking_number}</span>
+          <span className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700">{t(c.source)}</span>
           {c.status !== 'assigned' && (
-            <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-green-800">{t(`status_${c.status}` as never)}</span>
+            <span className="rounded-full bg-green-100 px-2.5 py-1 font-medium text-green-900">{t(`status_${c.status}` as never)}</span>
           )}
         </div>
         <h1 className="text-2xl font-bold">{typeMap.get(c.type) ?? c.type}</h1>

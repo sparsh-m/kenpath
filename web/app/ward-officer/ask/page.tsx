@@ -42,10 +42,12 @@ export default async function WardAskPage() {
 
   return (
     <>
-      <h1 className="text-2xl font-bold">{t('ward_officer')}</h1>
-      <p className="text-sm text-slate-600">
-        {t('yourWards')}: {staff.wards.map((w) => wardName.get(w.code) ?? w.name).join(', ')}
-      </p>
+      <div className="space-y-1">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t('ward_officer')}</h1>
+        <p className="text-sm text-slate-600">
+          {t('yourWards')}: {staff.wards.map((w) => wardName.get(w.code) ?? w.name).join(', ')}
+        </p>
+      </div>
 
       <WardNav
         active="ask"
