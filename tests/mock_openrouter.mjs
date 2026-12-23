@@ -222,6 +222,48 @@ createServer(async (req, res) => {
       });
     }
 
+    if (response_format?.json_schema?.name === 'ward_summary') {
+      if (text.includes('FAIL_SUMMARY')) {
+        return send(502, { error: { code: 502, message: 'ward summary failed' } });
+      }
+      const isMarathi = text.includes('Summary language: Marathi');
+      const tracking = (text.match(/Tracking number:\s*(WP-\d{4}-\d+)/) || [])[1] || 'WP-0000-000000';
+      const sev = (text.match(/Inspection severity:\s*(low|medium|high)/) || [])[1] || 'medium';
+      const sevMr = sev === 'high' ? 'जास्त' : sev === 'low' ? 'कमी' : 'मध्यम';
+      const cost = (text.match(/Estimated cost \(INR\):\s*([^\n]+)/) || [])[1] || '0';
+      const ruleMatches = [...text.matchAll(/- \[(?:accepted|suggested)\] ([^\s(]+)/g)].map((m) => m[1]);
+      const ruleClause = ruleMatches.length > 0 ? ` संदर्भ नियम: ${ruleMatches.join(', ')}.` : '';
+      const contradictions = [];
+      if (text.includes('PHOTO_CONTRADICTION')) {
+        contradictions.push(
+          isMarathi
+            ? 'पाहणी छायाचित्रातील नुकसान तक्रारीतील वर्णनाशी पूर्णपणे जुळत नाही.'
+            : 'Inspection photo does not match the severity described in the citizen complaint.',
+        );
+      }
+      const summary = isMarathi
+        ? `प्रकरण ${tracking} ची प्रत्यक्ष पाहणी पूर्ण झाली असून तीव्रता ${sevMr} आणि अंदाजित खर्च ₹${cost} नोंदवला आहे.${ruleClause}`
+        : `Inspection for ${tracking} is complete with ${sev} severity and estimated cost ₹${cost}.${ruleMatches.length > 0 ? ` Rules: ${ruleMatches.join(', ')}.` : ''}`;
+      const orderDraftMr =
+        `प्रकरण क्रमांक ${tracking} बाबत पाहणी अहवालानुसार आवश्यक दुरुस्ती काम तात्काळ हाती घेण्यात यावे.\n` +
+        `अंदाजित खर्च ₹${cost} (तीव्रता: ${sevMr}) मर्यादेत कार्यवाही करावी.${ruleClause}`;
+      return send(200, {
+        model: 'mock/summary-model',
+        choices: [
+          {
+            message: {
+              role: 'assistant',
+              content: JSON.stringify({
+                summary,
+                contradictions,
+                order_draft_mr: orderDraftMr,
+              }),
+            },
+          },
+        ],
+      });
+    }
+
     if (text.includes('FAIL_FLAGS')) return send(502, { error: { code: 502, message: 'flag check failed' } });
 
     const upper = text.toUpperCase();

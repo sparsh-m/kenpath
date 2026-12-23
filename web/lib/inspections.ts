@@ -432,6 +432,19 @@ export async function saveOrSubmitInspection(params: {
           await sql`
             UPDATE complaints SET status = 'inspected', severity = ${input.severity}::severity, ward_return_reason = NULL
              WHERE id = ${caseId}`;
+          const aiInit = hasOpenRouterKey() ? 'pending' : 'off';
+          await sql`
+            INSERT INTO ward_reviews (complaint_id, inspection_id, ai_status)
+            VALUES (${caseId}, ${inspectionId}, ${aiInit}::suggestion_status)
+            ON CONFLICT (complaint_id) WHERE decided_at IS NULL DO UPDATE
+              SET inspection_id = excluded.inspection_id,
+                  ai_status = excluded.ai_status,
+                  ai_summary = NULL,
+                  ai_contradictions = NULL,
+                  ai_order_draft = NULL,
+                  ai_model = NULL,
+                  ai_generated_at = NULL,
+                  updated_at = now()`;
           const done = checklistResults.filter((x) => x.checked).length;
           await record(sql, {
             actor,

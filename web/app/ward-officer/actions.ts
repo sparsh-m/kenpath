@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { clientAddress, requireRole } from '@/lib/auth/staff';
+import { getI18n } from '@/lib/i18n';
 import { overrideCasePriority, type PriorityFormState } from '@/lib/priority';
 import { handleRuleFormAction, type RuleFormState } from '@/lib/rules';
 import {
@@ -11,11 +12,23 @@ import {
   rejectWardCase,
   returnFlaggedCaseToRouting,
   returnWardCaseToField,
+  summarizeWardCase,
   type WardActionError,
+  type WardSummaryAiStatus,
 } from '@/lib/ward';
 
 export type WardFormState = {
   error?: WardActionError;
+};
+
+export type WardSummaryFormState = {
+  error?: 'caseInvalid';
+  aiRan?: boolean;
+  aiStatus?: WardSummaryAiStatus;
+  aiSummary?: string | null;
+  aiContradictions?: string[];
+  aiOrderDraft?: string | null;
+  aiModel?: string | null;
 };
 
 const text = (form: FormData, name: string) => String(form.get(name) ?? '').trim();
@@ -126,4 +139,27 @@ export async function manageRule(_: RuleFormState, form: FormData): Promise<Rule
   revalidatePath(`/field-officer/${caseId}`);
   revalidatePath('/complaint-officer');
   return res;
+}
+
+export async function refreshAiSummary(_: WardSummaryFormState, form: FormData): Promise<WardSummaryFormState> {
+  const staff = await requireRole('ward_officer');
+  const caseId = text(form, 'id');
+  const { lang } = await getI18n();
+  const res = await summarizeWardCase(
+    caseId,
+    lang,
+    staff.wards.map((w) => w.code),
+  );
+  if (!res.ok) return { error: res.error };
+
+  revalidatePath('/ward-officer');
+  revalidatePath(`/ward-officer/${caseId}`);
+  return {
+    aiRan: true,
+    aiStatus: res.aiStatus,
+    aiSummary: res.aiSummary,
+    aiContradictions: res.aiContradictions,
+    aiOrderDraft: res.aiOrderDraft,
+    aiModel: res.aiModel,
+  };
 }

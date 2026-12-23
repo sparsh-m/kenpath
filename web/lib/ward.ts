@@ -2,7 +2,11 @@
 import { record } from '@/lib/audit';
 import type { FLAG_REASONS, SEVERITIES } from '@/lib/cases';
 import { db, transaction } from '@/lib/db';
-import type { InspectionRecord } from '@/lib/inspections';
+import { createI18n, type Lang } from '@/lib/i18n';
+import type { ChecklistEntry, InspectionRecord } from '@/lib/inspections';
+import { generateWardSummary, hasOpenRouterKey } from '@/lib/openrouter';
+import { readPhotoDataUrl } from '@/lib/photos';
+import { getComplaintRules } from '@/lib/rules';
 
 export const WARD_TABS = {
   review: ['inspected'],
@@ -53,10 +57,12 @@ export type WardReviewRecord = {
   duplicate_of_id: string | null;
   duplicate_of_tracking: string | null;
   ward_officer: string | null;
+  ai_status: 'pending' | 'done' | 'unclear' | 'failed' | 'off';
   ai_summary: string | null;
   ai_contradictions: unknown;
   ai_order_draft: string | null;
   ai_model: string | null;
+  ai_generated_at: Date | null;
   decided_at: Date | null;
 };
 
@@ -248,7 +254,7 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
   const [openReview] = await sql<WardReviewRecord[]>`
     SELECT id, decision::text AS decision, reason, order_text, duplicate_of_id,
            NULL::text AS duplicate_of_tracking, NULL::text AS ward_officer,
-           ai_summary, ai_contradictions, ai_order_draft, ai_model, decided_at
+           ai_status::text AS ai_status, ai_summary, ai_contradictions, ai_order_draft, ai_model, ai_generated_at, decided_at
       FROM ward_reviews
      WHERE complaint_id = ${caseId} AND decided_at IS NULL
      LIMIT 1`;
@@ -257,7 +263,7 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
     SELECT wr.id, wr.decision::text AS decision, wr.reason, wr.order_text, wr.duplicate_of_id,
            dup.tracking_number AS duplicate_of_tracking,
            CASE WHEN wo.id IS NOT NULL THEN wo.staff_id || ' · ' || wo.name ELSE NULL END AS ward_officer,
-           wr.ai_summary, wr.ai_contradictions, wr.ai_order_draft, wr.ai_model, wr.decided_at
+           wr.ai_status::text AS ai_status, wr.ai_summary, wr.ai_contradictions, wr.ai_order_draft, wr.ai_model, wr.ai_generated_at, wr.decided_at
       FROM ward_reviews wr
       LEFT JOIN users wo ON wo.id = wr.ward_officer_id
       LEFT JOIN complaints dup ON dup.id = wr.duplicate_of_id
@@ -399,8 +405,8 @@ export function approveWardCase(
   input: { reason: string; orderText: string },
   address: string,
 ) {
-  const orderText = input.orderText.trim().slice(0, 4000);
-  const reason = input.reason.trim().slice(0, 1000) || null;
+  const orderText = input.orderText.replace(/\r\n/g, '\n').trim().slice(0, 4000);
+  const reason = input.reason.replace(/\r\n/g, '\n').trim().slice(0, 1000) || null;
   if (!orderText) return Promise.resolve<WardActionResult>({ ok: false, error: 'needOrder' });
 
   return onWardCase(actor, caseId, ['inspected'], async (sql, c) => {
@@ -414,6 +420,7 @@ export function approveWardCase(
       orderText,
       duplicateOfId: null,
     });
+    const normalizedAiDraft = aiDraft ? aiDraft.replace(/\r\n/g, '\n').trim().slice(0, 4000) : null;
     await sql`UPDATE complaints SET status = 'approved' WHERE id = ${caseId}`;
     await record(sql, {
       actor,
@@ -423,7 +430,7 @@ export function approveWardCase(
       new: {
         ...(reason && { reason }),
         order: orderText,
-        ...(aiDraft !== null && { ai_order_edited: orderText !== aiDraft }),
+        ...(normalizedAiDraft !== null && { ai_order_edited: orderText !== normalizedAiDraft }),
       },
       address,
     });
@@ -469,8 +476,8 @@ export function rejectWardCase(
   input: { reason: string; orderText: string },
   address: string,
 ) {
-  const reason = input.reason.trim().slice(0, 1000);
-  const orderText = input.orderText.trim().slice(0, 4000);
+  const reason = input.reason.replace(/\r\n/g, '\n').trim().slice(0, 1000);
+  const orderText = input.orderText.replace(/\r\n/g, '\n').trim().slice(0, 4000);
   if (!reason) return Promise.resolve<WardActionResult>({ ok: false, error: 'reasonNeeded' });
   if (!orderText) return Promise.resolve<WardActionResult>({ ok: false, error: 'needOrder' });
 
@@ -485,6 +492,7 @@ export function rejectWardCase(
       orderText,
       duplicateOfId: null,
     });
+    const normalizedAiDraft = aiDraft ? aiDraft.replace(/\r\n/g, '\n').trim().slice(0, 4000) : null;
     await sql`UPDATE complaints SET status = 'rejected', closed_at = now() WHERE id = ${caseId}`;
     await record(sql, {
       actor,
@@ -494,7 +502,7 @@ export function rejectWardCase(
       new: {
         reason,
         order: orderText,
-        ...(aiDraft !== null && { ai_order_edited: orderText !== aiDraft }),
+        ...(normalizedAiDraft !== null && { ai_order_edited: orderText !== normalizedAiDraft }),
       },
       address,
     });
@@ -592,4 +600,442 @@ export function returnFlaggedCaseToRouting(actor: Actor, caseId: string, reasonR
     });
     return { ok: true, trackingNumber: c.tracking_number };
   });
+}
+
+export type WardSummaryAiStatus = 'done' | 'off' | 'failed';
+export type WardSummaryResult =
+  | {
+      ok: true;
+      aiStatus: WardSummaryAiStatus;
+      aiSummary: string | null;
+      aiContradictions: string[];
+      aiOrderDraft: string | null;
+      aiModel: string | null;
+    }
+  | { ok: false; error: 'caseInvalid' };
+
+const DETERMINISTIC_FO_GAP_PREFIXES = [
+  'Checklist item unchecked:',
+  'No inspection photo uploaded yet',
+  'Site remarks are empty.',
+  'Estimated cost is not filled in.',
+  'Streetlight supplier reference number',
+  'तपासणी सूचीतील मुद्दा बाकी:',
+  'अद्याप पाहणी छायाचित्र जोडलेले नाही',
+  'जागेवरील निरीक्षणे रिकामी आहेत.',
+  'अंदाजित खर्च भरलेला नाही.',
+  'पथदिव्याचा पुरवठादार संदर्भ क्रमांक',
+];
+
+function computeDeterministicContradictions(params: {
+  routedSeverity: string | null;
+  suggestedSeverity: string | null;
+  inspectionSeverity: string;
+  estimatedCost: string | null;
+  supplierRef: string | null;
+  isStreetlight: boolean;
+  checklist: string[];
+  checklistResults: ChecklistEntry[];
+  inspectionAiGaps: string[];
+  aiEmergency: boolean;
+  emergencyReferred: boolean;
+  aiOtherAgency: boolean;
+  aiOtherAgencyName: string | null;
+  duplicateCount: number;
+  checklistItem: (english: string) => string;
+  t: (key: never, values?: Record<string, string | number>) => string;
+}): string[] {
+  const out: string[] = [];
+
+  if (params.routedSeverity && params.routedSeverity !== params.inspectionSeverity) {
+    out.push(
+      params.t('wardContraSeverityChanged' as never, {
+        from: params.t(params.routedSeverity as never),
+        to: params.t(params.inspectionSeverity as never),
+      }),
+    );
+  }
+  if (
+    params.suggestedSeverity &&
+    params.suggestedSeverity !== params.inspectionSeverity &&
+    params.suggestedSeverity !== params.routedSeverity
+  ) {
+    out.push(
+      params.t('wardContraIntakeSeverityDiff' as never, {
+        suggested: params.t(params.suggestedSeverity as never),
+        inspected: params.t(params.inspectionSeverity as never),
+      }),
+    );
+  }
+
+  for (const raw of params.checklist) {
+    const entry = params.checklistResults.find((x) => x.item === raw);
+    if (!entry?.checked) {
+      out.push(params.t('wardContraUncheckedItem' as never, { item: params.checklistItem(raw) }));
+    }
+  }
+
+  for (const gap of params.inspectionAiGaps) {
+    if (!DETERMINISTIC_FO_GAP_PREFIXES.some((prefix) => gap.startsWith(prefix))) {
+      out.push(params.t('wardContraUnaddressedAiGap' as never, { gap }));
+    }
+  }
+
+  const numericCost = params.estimatedCost === null ? null : Number(params.estimatedCost);
+  if (params.inspectionSeverity === 'high' && numericCost !== null && Number.isFinite(numericCost) && numericCost === 0) {
+    out.push(params.t('wardContraZeroCostHighSeverity' as never));
+  }
+
+  if (params.isStreetlight && (!params.supplierRef || !params.supplierRef.trim())) {
+    out.push(params.t('wardContraMissingSupplierRef' as never));
+  }
+
+  if (params.aiEmergency && !params.emergencyReferred) {
+    out.push(params.t('wardContraEmergencyUnreferred' as never));
+  }
+
+  if (params.aiOtherAgency) {
+    out.push(
+      params.t('wardContraOtherAgencyFlag' as never, {
+        agency: params.aiOtherAgencyName ?? params.t('other_agency' as never),
+      }),
+    );
+  }
+
+  if (params.duplicateCount > 0) {
+    out.push(params.t('wardContraDuplicateCandidates' as never, { n: params.duplicateCount }));
+  }
+
+  return out;
+}
+
+function mergeUniqueContradictions(deterministic: string[], ai: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of [...deterministic, ...ai]) {
+    const clean = item.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+/**
+ * Generates AI7 (case summary & deterministic + multimodal contradictions) and AI8 (Marathi order draft)
+ * for an inspected case, running OpenRouter HTTP calls outside any DB transaction and re-verifying
+ * `status = 'inspected'` under `FOR UPDATE` before upserting the open `ward_reviews` row (D74-D78, T1).
+ */
+export async function summarizeWardCase(
+  caseId: string,
+  lang: Lang = 'mr',
+  allowedWards?: string[],
+): Promise<WardSummaryResult> {
+  if (!/^\d+$/.test(caseId)) return { ok: false, error: 'caseInvalid' };
+  const sql = db();
+  const i18n = createI18n(lang);
+
+  const [c] = await sql<{
+    id: string;
+    tracking_number: string;
+    status: string;
+    ward: string;
+    ward_name: string;
+    type: string | null;
+    type_name: string;
+    category_name: string;
+    department_name: string;
+    description: string | null;
+    description_en: string | null;
+    suggested_severity: string | null;
+    checklist: string[] | null;
+    ai_emergency: boolean;
+    ai_emergency_reason: string | null;
+    emergency_referred_at: Date | null;
+    ai_other_agency: boolean;
+    ai_other_agency_name: string | null;
+    ai_other_agency_reason: string | null;
+    repeat_count: number;
+    duplicate_count: number;
+  }[]>`
+    SELECT c.id, c.tracking_number, c.status::text AS status, c.ward::text AS ward,
+           w.name AS ward_name, c.type::text AS type,
+           coalesce(t.name, c.type::text, c.suggested_type::text, '') AS type_name,
+           coalesce(cat.name, '') AS category_name,
+           coalesce(d.name, c.department::text, '') AS department_name,
+           c.description, c.description_en,
+           c.suggested_severity::text AS suggested_severity,
+           coalesce(c.checklist, '{}') AS checklist,
+           c.ai_emergency, c.ai_emergency_reason, c.emergency_referred_at,
+           c.ai_other_agency, c.ai_other_agency_name, c.ai_other_agency_reason,
+           counts.repeat_count, counts.duplicate_count
+      FROM complaints c
+      JOIN wards w ON w.code = c.ward
+      CROSS JOIN LATERAL (
+        SELECT case_spot_repeat_count(c.id, c.ward, c.location, c.created_at) AS repeat_count,
+               case_duplicate_count(c.id) AS duplicate_count
+      ) counts
+      LEFT JOIN complaint_types t ON t.code = coalesce(c.type, c.suggested_type)
+      LEFT JOIN categories cat ON cat.code = t.category
+      LEFT JOIN departments d ON d.code = c.department
+     WHERE c.id = ${caseId}`;
+
+  if (!c || c.status !== 'inspected') return { ok: false, error: 'caseInvalid' };
+  if (allowedWards && !allowedWards.includes(c.ward)) return { ok: false, error: 'caseInvalid' };
+
+  const [inspection] = await sql<{
+    id: string;
+    checklist_results: ChecklistEntry[];
+    remarks: string | null;
+    severity: string;
+    estimated_cost: string | null;
+    supplier_ref: string | null;
+    ai_gaps: unknown;
+    report: string | null;
+  }[]>`
+    SELECT id, checklist_results, remarks, severity::text AS severity,
+           estimated_cost::text AS estimated_cost, supplier_ref, ai_gaps, report
+      FROM inspections
+     WHERE complaint_id = ${caseId} AND submitted_at IS NOT NULL
+     ORDER BY submitted_at DESC, id DESC
+     LIMIT 1`;
+
+  if (!inspection) return { ok: false, error: 'caseInvalid' };
+
+  const [routedRow, priorReviews, complaintPhotoRows, inspectionPhotoRows, rulesByCase, openRow] = await Promise.all([
+    sql<{ routed_severity: string | null }[]>`
+      SELECT coalesce(
+        (SELECT old_value->>'severity' FROM case_history
+          WHERE target = ${c.tracking_number} AND action = 'inspection_submitted'
+          ORDER BY id DESC LIMIT 1),
+        (SELECT new_value->>'severity' FROM case_history
+          WHERE target = ${c.tracking_number} AND action = 'case_assigned'
+          ORDER BY id DESC LIMIT 1)
+      ) AS routed_severity`,
+    sql<{ decision: string | null; reason: string | null; decided_at: Date | null }[]>`
+      SELECT decision::text AS decision, reason, decided_at
+        FROM ward_reviews
+       WHERE complaint_id = ${caseId} AND decided_at IS NOT NULL
+       ORDER BY decided_at DESC, id DESC`,
+    sql<{ id: string; content_type: string }[]>`
+      SELECT id::text AS id, content_type FROM complaint_photos
+       WHERE complaint_id = ${caseId} AND kind = 'complaint'
+       ORDER BY created_at, id`,
+    sql<{ id: string; content_type: string }[]>`
+      SELECT p.id::text AS id, p.content_type
+        FROM complaint_photos p
+        JOIN inspections i ON i.id = p.inspection_id
+       WHERE p.complaint_id = ${caseId} AND p.kind = 'inspection' AND i.submitted_at IS NOT NULL
+       ORDER BY p.created_at, p.id`,
+    getComplaintRules([caseId]),
+    sql<{ ai_summary: string | null; ai_order_draft: string | null; ai_model: string | null }[]>`
+      SELECT ai_summary, ai_order_draft, ai_model
+        FROM ward_reviews
+       WHERE complaint_id = ${caseId} AND decided_at IS NULL
+       LIMIT 1`,
+  ]);
+
+  const routedSeverity = routedRow[0]?.routed_severity ?? null;
+  const checklist = c.checklist ?? [];
+  const checklistResults = Array.isArray(inspection.checklist_results) ? inspection.checklist_results : [];
+  const inspectionAiGaps = Array.isArray(inspection.ai_gaps)
+    ? inspection.ai_gaps.filter((g): g is string => typeof g === 'string' && g.trim().length > 0)
+    : [];
+  const isStreetlight = c.type === 'light_not_working' || c.type === 'dark_stretch_pole';
+
+  const deterministicContradictions = computeDeterministicContradictions({
+    routedSeverity,
+    suggestedSeverity: c.suggested_severity,
+    inspectionSeverity: inspection.severity,
+    estimatedCost: inspection.estimated_cost,
+    supplierRef: inspection.supplier_ref,
+    isStreetlight,
+    checklist,
+    checklistResults,
+    inspectionAiGaps,
+    aiEmergency: c.ai_emergency,
+    emergencyReferred: Boolean(c.emergency_referred_at),
+    aiOtherAgency: c.ai_other_agency,
+    aiOtherAgencyName: c.ai_other_agency_name,
+    duplicateCount: c.duplicate_count,
+    checklistItem: i18n.checklistItem,
+    t: i18n.t as never,
+  });
+
+  const existingOpen = openRow[0] ?? null;
+
+  async function persistWardSummary(params: {
+    aiStatus: WardSummaryAiStatus;
+    summary: string | null;
+    contradictions: string[];
+    orderDraft: string | null;
+    model: string | null;
+    preserveExistingOnFailure: boolean;
+  }): Promise<boolean> {
+    return transaction(async (tx) => {
+      const [locked] = await tx<{ status: string }[]>`
+        SELECT status::text AS status FROM complaints WHERE id = ${caseId} FOR UPDATE`;
+      if (!locked || locked.status !== 'inspected') return false;
+
+      if (params.preserveExistingOnFailure) {
+        await tx`
+          INSERT INTO ward_reviews (
+            complaint_id, inspection_id, ai_status, ai_summary, ai_contradictions, ai_order_draft, ai_model, ai_generated_at
+          )
+          VALUES (
+            ${caseId}, ${inspection.id}, ${params.aiStatus}::suggestion_status,
+            ${params.summary}, ${tx.json(params.contradictions)}, ${params.orderDraft}, ${params.model}, now()
+          )
+          ON CONFLICT (complaint_id) WHERE decided_at IS NULL DO UPDATE
+            SET inspection_id = excluded.inspection_id,
+                ai_status = excluded.ai_status,
+                ai_contradictions = excluded.ai_contradictions,
+                ai_summary = coalesce(ward_reviews.ai_summary, excluded.ai_summary),
+                ai_order_draft = coalesce(ward_reviews.ai_order_draft, excluded.ai_order_draft),
+                ai_model = coalesce(ward_reviews.ai_model, excluded.ai_model),
+                ai_generated_at = now(),
+                updated_at = now()`;
+      } else {
+        await tx`
+          INSERT INTO ward_reviews (
+            complaint_id, inspection_id, ai_status, ai_summary, ai_contradictions, ai_order_draft, ai_model, ai_generated_at
+          )
+          VALUES (
+            ${caseId}, ${inspection.id}, ${params.aiStatus}::suggestion_status,
+            ${params.summary}, ${tx.json(params.contradictions)}, ${params.orderDraft}, ${params.model}, now()
+          )
+          ON CONFLICT (complaint_id) WHERE decided_at IS NULL DO UPDATE
+            SET inspection_id = excluded.inspection_id,
+                ai_status = excluded.ai_status,
+                ai_summary = excluded.ai_summary,
+                ai_contradictions = excluded.ai_contradictions,
+                ai_order_draft = excluded.ai_order_draft,
+                ai_model = excluded.ai_model,
+                ai_generated_at = now(),
+                updated_at = now()`;
+      }
+      return true;
+    });
+  }
+
+  if (!hasOpenRouterKey()) {
+    const saved = await persistWardSummary({
+      aiStatus: 'off',
+      summary: null,
+      contradictions: deterministicContradictions,
+      orderDraft: null,
+      model: null,
+      preserveExistingOnFailure: true,
+    });
+    if (!saved) return { ok: false, error: 'caseInvalid' };
+    return {
+      ok: true,
+      aiStatus: 'off',
+      aiSummary: existingOpen?.ai_summary ?? null,
+      aiContradictions: deterministicContradictions,
+      aiOrderDraft: existingOpen?.ai_order_draft ?? null,
+      aiModel: existingOpen?.ai_model ?? null,
+    };
+  }
+
+  try {
+    const [complaintPhotos, inspectionPhotos] = await Promise.all([
+      Promise.all(complaintPhotoRows.map((p) => readPhotoDataUrl(p.id, p.content_type))),
+      Promise.all(inspectionPhotoRows.map((p) => readPhotoDataUrl(p.id, p.content_type))),
+    ]);
+
+    const checklistForModel = checklist.map((item) => {
+      const entry = checklistResults.find((x) => x.item === item);
+      return { item, checked: Boolean(entry?.checked), ...(entry?.note && { note: entry.note }) };
+    });
+
+    const rulesForModel = (rulesByCase[caseId] ?? []).map((r) => ({
+      ruleKey: r.rule_key,
+      documentTitle: r.document_title,
+      section: r.section,
+      kind: r.kind,
+      status: r.status,
+      summary: r.summary,
+    }));
+
+    const generated = await generateWardSummary({
+      trackingNumber: c.tracking_number,
+      wardName: c.ward_name,
+      typeName: c.type_name,
+      categoryName: c.category_name,
+      departmentName: c.department_name,
+      description: c.description,
+      descriptionEn: c.description_en,
+      routedSeverity,
+      suggestedSeverity: c.suggested_severity,
+      repeatCount: c.repeat_count,
+      duplicateCount: c.duplicate_count,
+      aiEmergency: c.ai_emergency,
+      aiEmergencyReason: c.ai_emergency_reason,
+      emergencyReferred: Boolean(c.emergency_referred_at),
+      aiOtherAgency: c.ai_other_agency,
+      aiOtherAgencyName: c.ai_other_agency_name,
+      aiOtherAgencyReason: c.ai_other_agency_reason,
+      inspectionSeverity: inspection.severity,
+      estimatedCost: inspection.estimated_cost,
+      supplierRef: inspection.supplier_ref,
+      isStreetlight,
+      remarks: inspection.remarks,
+      report: inspection.report,
+      checklist: checklistForModel,
+      inspectionGaps: inspectionAiGaps,
+      rules: rulesForModel,
+      priorReviews: priorReviews.map((r) => ({
+        decision: r.decision,
+        reason: r.reason,
+        decidedAt: r.decided_at ? r.decided_at.toISOString() : null,
+      })),
+      deterministicContradictions,
+      complaintPhotos,
+      inspectionPhotos,
+      summaryLang: lang,
+    });
+
+    const mergedContradictions = mergeUniqueContradictions(deterministicContradictions, generated.contradictions);
+    const saved = await persistWardSummary({
+      aiStatus: 'done',
+      summary: generated.summary,
+      contradictions: mergedContradictions,
+      orderDraft: generated.orderDraftMr,
+      model: generated.model,
+      preserveExistingOnFailure: false,
+    });
+    if (!saved) return { ok: false, error: 'caseInvalid' };
+
+    return {
+      ok: true,
+      aiStatus: 'done',
+      aiSummary: generated.summary,
+      aiContradictions: mergedContradictions,
+      aiOrderDraft: generated.orderDraftMr,
+      aiModel: generated.model,
+    };
+  } catch (error) {
+    console.error('ward summary AI failed:', error instanceof Error ? error.message : error);
+    const saved = await persistWardSummary({
+      aiStatus: 'failed',
+      summary: null,
+      contradictions: deterministicContradictions,
+      orderDraft: null,
+      model: null,
+      preserveExistingOnFailure: true,
+    });
+    if (!saved) return { ok: false, error: 'caseInvalid' };
+
+    return {
+      ok: true,
+      aiStatus: 'failed',
+      aiSummary: existingOpen?.ai_summary ?? null,
+      aiContradictions: deterministicContradictions,
+      aiOrderDraft: existingOpen?.ai_order_draft ?? null,
+      aiModel: existingOpen?.ai_model ?? null,
+    };
+  }
 }

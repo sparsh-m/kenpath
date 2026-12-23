@@ -65,7 +65,7 @@ Sign in as `FO001` (or `FO002` for the seeded `To complete` streetlight case). A
 
 ## Ward review
 
-Sign in as `WO001` (K/West) or `WO002` (G/North). Inspected and flagged cases in the officer's wards appear in `/ward-officer`. Open a case to review citizen and inspection photos, checklist results, cost estimate, and case history, then approve with a confirmed order, return to the Field Officer for more inspection, reject with a reason and order, or resolve flagged cases (close with duplicate linking or return to the Complaint Officer).
+Sign in as `WO001` (K/West) or `WO002` (G/North). Inspected and flagged cases in the officer's wards appear in `/ward-officer`. Open a case to review citizen and inspection photos, checklist results, cost estimate, and case history, then approve with a confirmed order, return to the Field Officer for more inspection, reject with a reason and order, or resolve flagged cases (close with duplicate linking or return to the Complaint Officer). For inspected cases, deterministic contradiction checks (severity mismatches, unchecked checklist items, unaddressed `AI5` gaps, ₹0 high-severity cost, missing streetlight supplier ref, unresolved intake flags/duplicates) always run (`T1`); when `OPENROUTER_API_KEY` is set, `AI7` (case summary and multimodal contradiction checks) and `AI8` (formal Marathi order draft) are generated automatically after inspection submission and can be refreshed on demand in the officer's active language, with explicit non-destructive buttons to copy the Marathi draft into Approve or Reject (`ai_order_edited` tracked in case history).
 
 ## Deadlines and overdue
 

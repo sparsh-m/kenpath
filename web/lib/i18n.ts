@@ -11,9 +11,7 @@ const messages: Record<Lang, typeof en> = { en, mr };
 
 type Table = keyof typeof mrData.names;
 
-export async function getI18n() {
-  const lang: Lang = (await cookies()).get(LANG_COOKIE)?.value === 'en' ? 'en' : 'mr';
-
+export function createI18n(lang: Lang) {
   return {
     lang,
     /** Screen text. `{name}` placeholders are filled from `values`, numbers in 0-9. */
@@ -29,4 +27,9 @@ export async function getI18n() {
       return lang === 'en' ? english : ((mrData.checklist as Record<string, string>)[english] ?? english);
     },
   };
+}
+
+export async function getI18n() {
+  const lang: Lang = (await cookies()).get(LANG_COOKIE)?.value === 'en' ? 'en' : 'mr';
+  return createI18n(lang);
 }

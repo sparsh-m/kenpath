@@ -17,6 +17,7 @@ python3 tests/routing.py
 python3 tests/inspection.py
 python3 tests/draft.py
 python3 tests/ward.py
+python3 tests/summary.py
 python3 tests/closure.py
 python3 tests/deadlines.py
 python3 tests/flags.py

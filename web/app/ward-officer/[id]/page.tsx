@@ -13,7 +13,7 @@ import { PointMap } from '../../complaint-officer/point-map';
 import { PriorityFacts, PriorityOverrideForm, type PriorityPanelLabels } from '../../priority-panel';
 import { RulesPanel, type RulesPanelLabels } from '../../rules-panel';
 import { manageRule, overridePriority } from '../actions';
-import { FlaggedDecisionForms, InspectedDecisionForms } from './decision-form';
+import { FlaggedDecisionForms, WardInspectedReview } from './decision-form';
 
 export default async function WardCasePage({ params }: { params: Promise<{ id: string }> }) {
   const staff = await requireRole('ward_officer');
@@ -84,15 +84,25 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
     note: c.inspection?.checklist_results?.find((x) => x.item === item)?.note ?? '',
   }));
 
-  const labelKeys = [
+  const inspectedLabelKeys = [
+    'aiWardSummaryHeading', 'aiWardAdvisory', 'refreshAiWardSummary', 'refreshingAiWardSummary',
+    'aiWardPendingNotice', 'aiWardDoneMessage', 'aiWardOffMessage', 'aiWardFailedMessage',
+    'aiContradictionsHeading', 'aiNoContradictions', 'aiOrderDraftHeading', 'aiModelLabel',
+    'useAiOrderApprove', 'useAiOrderReject', 'aiOrderAppliedApprove', 'aiOrderAppliedReject',
+    'aiOrderOverwritePrompt', 'aiOverwriteConfirmAction', 'aiOverwriteCancelAction',
     'approveHeading', 'orderText', 'optionalReason', 'approveAction',
     'returnFoHeading', 'returnFoReason', 'returnFoAction',
     'rejectHeading', 'rejectReason', 'rejectAction',
-    'closeFlaggedHeading', 'duplicateOf', 'noDuplicate', 'closeReason', 'closeFlaggedAction',
+    'caseInvalid', 'reasonNeeded', 'needOrder', 'needDuplicate', 'invalidDuplicate',
+  ] as const;
+  const inspectedLabels = Object.fromEntries(inspectedLabelKeys.map((k) => [k, t(k)])) as Record<(typeof inspectedLabelKeys)[number], string>;
+
+  const flaggedLabelKeys = [
+    'closeFlaggedHeading', 'duplicateOf', 'noDuplicate', 'closeReason', 'orderText', 'closeFlaggedAction',
     'returnCoHeading', 'returnCoReason', 'returnCoAction',
     'caseInvalid', 'reasonNeeded', 'needOrder', 'needDuplicate', 'invalidDuplicate',
   ] as const;
-  const formLabels = Object.fromEntries(labelKeys.map((k) => [k, t(k)])) as Record<(typeof labelKeys)[number], string>;
+  const flaggedLabels = Object.fromEntries(flaggedLabelKeys.map((k) => [k, t(k)])) as Record<(typeof flaggedLabelKeys)[number], string>;
 
   const candidateOptions = c.duplicate_candidates.map((cand) => {
     const candType = cand.type
@@ -250,28 +260,17 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
       )}
 
       {c.status === 'inspected' && (
-        <section className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <h2 className="font-semibold">{t('aiWardSummaryHeading')}</h2>
-          {c.open_review?.ai_summary ? (
-            <p className="whitespace-pre-line text-sm">{c.open_review.ai_summary}</p>
-          ) : (
-            <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">{t('aiWardHookNotice')}</p>
-          )}
-          {contradictions.length > 0 && (
-            <div>
-              <h3 className="text-sm font-semibold text-amber-900">{t('aiContradictionsHeading')}</h3>
-              <ul className="list-disc pl-5 text-sm text-amber-900">
-                {contradictions.map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </section>
-      )}
-
-      {c.status === 'inspected' && (
-        <InspectedDecisionForms caseId={c.id} initialOrder={c.open_review?.ai_order_draft ?? ''} labels={formLabels} />
+        <WardInspectedReview
+          caseId={c.id}
+          initialAi={{
+            status: c.open_review?.ai_status ?? 'off',
+            summary: c.open_review?.ai_summary ?? null,
+            contradictions,
+            orderDraft: c.open_review?.ai_order_draft ?? null,
+            model: c.open_review?.ai_model ?? null,
+          }}
+          labels={inspectedLabels}
+        />
       )}
 
       {c.status === 'flagged' && (
@@ -279,7 +278,7 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
           caseId={c.id}
           flagReason={c.flag_reason}
           candidates={candidateOptions}
-          labels={formLabels}
+          labels={flaggedLabels}
         />
       )}
 
