@@ -3,6 +3,7 @@
 .env
 .env.*
 !.env.example
+Caddyfile
 *.log
 
 # app build output

@@ -1,0 +1,31 @@
+# Production overlay: automatic HTTPS via Caddy, restart policies, and per-container memory caps.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --wait
+services:
+  db:
+    restart: unless-stopped
+    mem_limit: ${DB_MEM_LIMIT:-768m}
+    memswap_limit: ${DB_MEMSWAP_LIMIT:-1536m}
+  web:
+    restart: unless-stopped
+    mem_limit: ${WEB_MEM_LIMIT:-768m}
+    memswap_limit: ${WEB_MEMSWAP_LIMIT:-1536m}
+    environment:
+      NODE_OPTIONS: ${NODE_OPTIONS:---max-old-space-size=512}
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    mem_limit: ${CADDY_MEM_LIMIT:-192m}
+    memswap_limit: ${CADDY_MEMSWAP_LIMIT:-384m}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+volumes:
+  caddy_data:
+  caddy_config:

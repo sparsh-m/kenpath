@@ -2,6 +2,7 @@ name: wardpravah
 services:
   db:
     build: ./db
+    mem_limit: ${DB_MEM_LIMIT:-768m}
     environment:
       POSTGRES_DB: wardpravah
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-localdev}  # local development only
@@ -33,6 +34,7 @@ services:
       migrate: { condition: service_completed_successfully }
   web:
     build: ./web
+    mem_limit: ${WEB_MEM_LIMIT:-768m}
     environment:
       DATABASE_URL: postgres://wardpravah_app:${APP_DB_PASSWORD:-localdevapp}@db:5432/wardpravah
       AUDITOR_DATABASE_URL: postgres://auditor:${AUDITOR_DB_PASSWORD:-localdevauditor}@db:5432/wardpravah
