@@ -6,11 +6,14 @@ const globalForDb = globalThis as unknown as {
   qaSql?: postgres.Sql;
 };
 
+const poolMax = Number(process.env.DB_POOL_MAX);
+const appMax = Number.isFinite(poolMax) && poolMax >= 2 ? poolMax : 15;
+
 /** Created on first use, so the app can be built without a database. */
 export function db() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('DATABASE_URL is not set');
-  return (globalForDb.sql ??= postgres(url));
+  return (globalForDb.sql ??= postgres(url, { max: appMax, idle_timeout: 20, connect_timeout: 10 }));
 }
 
 /** Runs `work` in one transaction. */
@@ -22,14 +25,14 @@ export function transaction<T>(work: (sql: postgres.Sql) => Promise<T>) {
 export function auditorDb() {
   const url = process.env.AUDITOR_DATABASE_URL;
   if (!url) throw new Error('AUDITOR_DATABASE_URL is not set');
-  return (globalForDb.auditorSql ??= postgres(url));
+  return (globalForDb.auditorSql ??= postgres(url, { max: 3, idle_timeout: 20, connect_timeout: 10 }));
 }
 
 /** Connects as the read-only, RLS-enforced Ward Officer Q&A database role (X11, T5, D85). */
 export function qaDb() {
   const url = process.env.QA_DATABASE_URL;
   if (!url) throw new Error('QA_DATABASE_URL is not set');
-  return (globalForDb.qaSql ??= postgres(url));
+  return (globalForDb.qaSql ??= postgres(url, { max: 5, idle_timeout: 20, connect_timeout: 10 }));
 }
 
 /**

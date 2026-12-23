@@ -1,5 +1,5 @@
 -- migrate:up
-ALTER TYPE audit_action ADD VALUE 'case_overdue';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'case_overdue';
 
 ALTER TABLE complaints
   ADD COLUMN overdue_at timestamptz,

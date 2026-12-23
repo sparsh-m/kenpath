@@ -44,8 +44,6 @@ export type Card = {
     type: string;
     severity: string;
     suggestedDeadlineUrgent: boolean | null;
-    department: Record<string, string>; // default department of each type
-    typeDeadlines: Record<string, number>;
     officers: { id: string; department: string; label: string }[]; // best first
   };
   canResume: boolean;
@@ -79,7 +77,15 @@ export type DeckLabels = PriorityPanelLabels &
     string
   >;
 
-type Lists = { types: Option[]; departments: Option[]; severities: Option[]; reasons: Option[]; emergencyServices: Option[] };
+type Lists = {
+  types: Option[];
+  departments: Option[];
+  severities: Option[];
+  reasons: Option[];
+  emergencyServices: Option[];
+  departmentOfType: Record<string, string>;
+  typeDeadlines: Record<string, number>;
+};
 
 const URGENCY_STYLE = { high: 'bg-red-100 text-red-800', medium: 'bg-amber-100 text-amber-800', low: 'bg-slate-100 text-slate-700' };
 
@@ -370,13 +376,13 @@ function Select({ name, label, options, value, onChange }: { name: string; label
 function AssignForm({ card, form, labels, lists }: { card: Card; form: NonNullable<Card['form']>; labels: DeckLabels; lists: Lists }) {
   const [state, action, pending] = useActionState<CaseState, FormData>(assign, {});
   const [type, setType] = useState(form.type);
-  const [department, setDepartment] = useState(form.department[form.type] ?? '');
+  const [department, setDepartment] = useState(lists.departmentOfType[form.type] ?? '');
   const [severity, setSeverity] = useState(form.severity);
   const [deadlineUrgent, setDeadlineUrgent] = useState(Boolean(form.suggestedDeadlineUrgent));
   const [chosen, setChosen] = useState('');
   const officers = form.officers.filter((o) => o.department === department);
   const officer = officers.some((o) => o.id === chosen) ? chosen : (officers[0]?.id ?? '');
-  const normalHours = form.typeDeadlines[type] ?? null;
+  const normalHours = lists.typeDeadlines[type] ?? null;
   const urgentHours = normalHours === null ? null : Math.max(1, Math.floor(normalHours / 2));
 
   return (
@@ -390,7 +396,7 @@ function AssignForm({ card, form, labels, lists }: { card: Card; form: NonNullab
         value={type}
         onChange={(v) => {
           setType(v);
-          setDepartment(form.department[v] ?? '');
+          setDepartment(lists.departmentOfType[v] ?? '');
         }}
       />
       <Select name="department" label={labels.department} options={[{ value: '', label: '—' }, ...lists.departments]} value={department} onChange={setDepartment} />

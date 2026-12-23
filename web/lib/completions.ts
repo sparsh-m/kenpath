@@ -71,7 +71,7 @@ export async function completeCase(params: {
       JOIN wards w ON w.code = c.ward
       LEFT JOIN complaint_types t ON t.code = c.type
       LEFT JOIN categories cat ON cat.code = t.category
-     WHERE c.id = ${caseId} AND c.officer_id = ${actor.id} AND c.ward::text = ANY(${wards})`;
+     WHERE c.id = ${caseId} AND c.officer_id = ${actor.id} AND c.ward = ANY(${wards}::ward_code[])`;
   if (!c || c.status !== 'approved') return { ok: false, error: 'caseInvalid' };
 
   // 2. Pure-Node AI14 buffer inspection (EXIF, XMP, C2PA, editing markers, capture/EXIF GPS distance).
@@ -146,7 +146,7 @@ export async function completeCase(params: {
         SELECT c.id, c.tracking_number, c.status::text AS status, t.completion_proof::text AS completion_proof
           FROM complaints c
           LEFT JOIN complaint_types t ON t.code = c.type
-         WHERE c.id = ${caseId} AND c.officer_id = ${actor.id} AND c.ward::text = ANY(${wards})
+         WHERE c.id = ${caseId} AND c.officer_id = ${actor.id} AND c.ward = ANY(${wards}::ward_code[])
          FOR UPDATE OF c`;
       if (!locked || locked.status !== 'approved') return { ok: false, error: 'caseInvalid' };
 

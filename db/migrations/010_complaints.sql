@@ -1,6 +1,6 @@
 -- migrate:up
-ALTER TYPE audit_action ADD VALUE 'complaint_filed';
-ALTER TYPE audit_action ADD VALUE 'type_suggested';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'complaint_filed';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'type_suggested';
 
 -- One-time codes for citizens. Only the hash is stored.
 CREATE TABLE otp_codes (

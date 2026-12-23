@@ -9,6 +9,7 @@ export const TABS = {
   assigned: ['assigned'],
 } as const;
 export type Tab = keyof typeof TABS;
+export const CO_PAGE_SIZE = 50;
 
 export const SEVERITIES = ['low', 'medium', 'high'] as const;
 export const FLAG_REASONS = ['spam', 'duplicate', 'other_agency', 'other'] as const;
@@ -81,7 +82,9 @@ export type CaseRow = {
 };
 
 /** Most urgent first by combined priority score (AI15, D60); unrated cases follow, ordered by DB facts. */
-export async function listCases(wards: string[], tab: Tab) {
+export async function listCases(wards: string[], tab: Tab, page = 1) {
+  const safePage = Math.max(1, Math.floor(page));
+  const offset = (safePage - 1) * CO_PAGE_SIZE;
   const sql = db();
   const rows = await sql<Omit<CaseRow, 'duplicate_candidates'>[]>`
     SELECT c.id, c.tracking_number, c.status, c.source, c.description, c.description_en, c.ward::text AS ward,
@@ -90,7 +93,7 @@ export async function listCases(wards: string[], tab: Tab) {
            c.suggestion, c.suggested_type, c.suggested_severity, c.suggested_deadline_urgent,
            c.urgency, c.urgency_model,
            prio.priority_score, c.priority_override::text AS priority_override, c.priority_override_reason,
-           counts.repeat_count, counts.duplicate_count,
+           c.repeat_count, c.duplicate_count,
            c.type, c.severity, o.staff_id || ' · ' || o.name AS officer,
            c.deadline_at, c.deadline_hours, c.deadline_urgent, c.overdue_at,
            (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
@@ -104,23 +107,19 @@ export async function listCases(wards: string[], tab: Tab) {
            ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
       FROM complaints c
       CROSS JOIN LATERAL (
-        SELECT case_spot_repeat_count(c.id, c.ward, c.location, c.created_at) AS repeat_count,
-               case_duplicate_count(c.id) AS duplicate_count
-      ) counts
-      CROSS JOIN LATERAL (
-        SELECT case_priority_score(c.urgency, c.priority_override, c.status, c.deadline_at, c.deadline_hours, counts.repeat_count, counts.duplicate_count) AS priority_score
+        SELECT case_priority_score(c.urgency, c.priority_override, c.status, c.deadline_at, c.deadline_hours, c.repeat_count, c.duplicate_count) AS priority_score
       ) prio
       LEFT JOIN users u ON u.id = c.citizen_id
       LEFT JOIN users o ON o.id = c.officer_id
       LEFT JOIN users er ON er.id = c.emergency_referred_by
-     WHERE c.ward::text = ANY(${wards}) AND c.status::text = ANY(${[...TABS[tab]]})
+     WHERE c.ward = ANY(${wards}::ward_code[]) AND c.status = ANY(${[...TABS[tab]]}::complaint_status[])
      ORDER BY (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) DESC,
               CASE c.priority_override WHEN 'high' THEN 2 WHEN 'low' THEN 0 ELSE 1 END DESC,
               (c.urgency IS NOT NULL OR c.priority_override IS NOT NULL) DESC,
               prio.priority_score DESC,
               c.deadline_at ASC NULLS LAST,
               c.created_at ASC
-     LIMIT 50`;
+     LIMIT ${CO_PAGE_SIZE} OFFSET ${offset}`;
 
   const byCase = new Map<string, DuplicateCandidateInfo[]>();
   if (rows.length > 0) {
@@ -151,7 +150,7 @@ export async function listCases(wards: string[], tab: Tab) {
 
 export async function countCases(wards: string[]) {
   const rows = await db()<{ status: string; n: number }[]>`
-    SELECT status::text AS status, count(*)::int AS n FROM complaints WHERE ward::text = ANY(${wards}) GROUP BY 1`;
+    SELECT status::text AS status, count(*)::int AS n FROM complaints WHERE ward = ANY(${wards}::ward_code[]) GROUP BY 1`;
   const of = new Map(rows.map((r) => [r.status, r.n]));
   return Object.fromEntries(
     Object.entries(TABS).map(([tab, statuses]) => [tab, statuses.reduce((sum, s) => sum + (of.get(s) ?? 0), 0)]),
@@ -165,17 +164,36 @@ export type Officer = { id: string; label: string; department: string; open: num
  * then the one with an open case nearest to this one.
  */
 export async function officersFor(caseIds: string[]) {
+  if (caseIds.length === 0) return {} as Record<string, Officer[]>;
   const rows = await db()<(Officer & { case_id: string })[]>`
-    SELECT c.id AS case_id, u.id, u.staff_id || ' · ' || u.name AS label, u.department,
-           count(o.id)::int AS open,
-           min(ST_Distance(o.location::geography, c.location::geography)) AS metres
-      FROM complaints c
-      JOIN user_wards w ON w.ward = c.ward
-      JOIN users u ON u.id = w.user_id AND u.role = 'field_officer' AND u.active
-      LEFT JOIN complaints o ON o.officer_id = u.id AND o.status IN ('assigned','inspected','approved','completion_review') AND o.id <> c.id
-     WHERE c.id = ANY(${caseIds}::bigint[])
-     GROUP BY c.id, u.id
-     ORDER BY open, metres NULLS LAST, u.staff_id`;
+    WITH target_cases AS (
+      SELECT id, ward, location::geography AS geog
+        FROM complaints
+       WHERE id = ANY(${caseIds}::bigint[])
+    ),
+    eligible_officers AS (
+      SELECT DISTINCT u.id, u.staff_id, u.name, u.department, w.ward
+        FROM target_cases tc
+        JOIN user_wards w ON w.ward = tc.ward
+        JOIN users u ON u.id = w.user_id AND u.role = 'field_officer' AND u.active
+    ),
+    open_cases AS (
+      SELECT o.id, o.officer_id, o.location::geography AS geog
+        FROM complaints o
+       WHERE o.officer_id IN (SELECT DISTINCT id FROM eligible_officers)
+         AND o.status IN ('assigned','inspected','approved','completion_review')
+    )
+    SELECT tc.id AS case_id,
+           eo.id,
+           eo.staff_id || ' · ' || eo.name AS label,
+           eo.department,
+           count(oc.id)::int AS open,
+           min(ST_Distance(oc.geog, tc.geog)) AS metres
+      FROM target_cases tc
+      JOIN eligible_officers eo ON eo.ward = tc.ward
+      LEFT JOIN open_cases oc ON oc.officer_id = eo.id AND oc.id <> tc.id
+     GROUP BY tc.id, eo.id, eo.staff_id, eo.name, eo.department
+     ORDER BY open, metres NULLS LAST, eo.staff_id`;
   const byCase: Record<string, Officer[]> = {};
   for (const { case_id, ...officer } of rows) (byCase[case_id] ??= []).push(officer);
   return byCase;
@@ -201,7 +219,7 @@ function onCase<T>(actor: Actor, caseId: string, from: readonly string[], change
     const [c] = await sql<Locked[]>`
       SELECT tracking_number, status, ward::text AS ward, created_at, ai_emergency, ai_other_agency,
              suggested_type::text AS suggested_type, type::text AS type, suggested_deadline_urgent FROM complaints
-       WHERE id = ${caseId} AND ward::text = ANY(${actor.wards.map((w) => w.code)}) FOR UPDATE`;
+       WHERE id = ${caseId} AND ward = ANY(${actor.wards.map((w) => w.code)}::ward_code[]) FOR UPDATE`;
     return c && from.includes(c.status) ? change(sql, c) : fallback;
   });
 }

@@ -28,13 +28,14 @@ export default async function WardSpotsPage({
 
   const wards = staff.wards.map((w) => w.code);
   const sql = db();
-  const [spots, types, departments, wardRows] = await Promise.all([
+  const [spotList, types, departments, wardRows] = await Promise.all([
     listRepeatSpots(wards, win),
     sql<{ code: string; name: string }[]>`SELECT code, name FROM complaint_types`,
     sql<{ code: string; name: string }[]>`SELECT code, name FROM departments`,
     sql<{ code: string; name: string }[]>`SELECT code, name FROM wards`,
   ]);
 
+  const { spots, totalSpots, activeSpots, totalComplaintsInSpots } = spotList;
   const typeName = new Map(types.map((x) => [x.code, name('complaint_types', x.code, x.name)]));
   const deptName = new Map(departments.map((d) => [d.code, name('departments', d.code, d.name)]));
   const wardName = new Map(wardRows.map((w) => [w.code, name('wards', w.code, w.name)]));
@@ -43,9 +44,6 @@ export default async function WardSpotsPage({
     timeStyle: 'short',
     timeZone: 'Asia/Kolkata',
   });
-
-  const activeSpots = spots.filter((s) => s.active_count > 0).length;
-  const totalComplaintsInSpots = spots.reduce((sum, s) => sum + s.total_count, 0);
 
   const mapPins = spots.map((s) => {
     const title = s.dominant_type
@@ -100,7 +98,7 @@ export default async function WardSpotsPage({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-slate-200 bg-white p-3">
             <p className="text-xs text-slate-600">{t('spotsTotalCount')}</p>
-            <p className="text-2xl font-bold">{spots.length}</p>
+            <p className="text-2xl font-bold">{totalSpots}</p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-3">
             <p className="text-xs text-slate-600">{t('spotsActiveCount')}</p>
@@ -111,6 +109,12 @@ export default async function WardSpotsPage({
             <p className="text-2xl font-bold">{totalComplaintsInSpots}</p>
           </div>
         </div>
+
+        {totalSpots > spots.length && (
+          <p className="text-sm text-slate-600">
+            {t('spotsShowingTop', { shown: spots.length, total: totalSpots })}
+          </p>
+        )}
 
         {spots.length > 0 && <SpotsMap spots={mapPins} failed={t('mapFailed')} />}
 
@@ -206,6 +210,11 @@ export default async function WardSpotsPage({
                         </li>
                       ))}
                     </ul>
+                    {spot.total_count > spot.cases.length && (
+                      <p className="mt-2 text-xs text-slate-600">
+                        {t('spotsCasesShowingTop', { shown: spot.cases.length, total: spot.total_count })}
+                      </p>
+                    )}
                   </article>
                 </li>
               );

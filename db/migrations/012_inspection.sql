@@ -1,7 +1,7 @@
 -- migrate:up
-ALTER TYPE complaint_status ADD VALUE 'inspected';
-ALTER TYPE audit_action ADD VALUE 'inspection_submitted';
-ALTER TYPE audit_action ADD VALUE 'case_returned';
+ALTER TYPE complaint_status ADD VALUE IF NOT EXISTS 'inspected';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'inspection_submitted';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'case_returned';
 CREATE TYPE photo_kind AS ENUM ('complaint', 'inspection', 'completion');
 
 ALTER TABLE complaints

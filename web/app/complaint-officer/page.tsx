@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { requireRole } from '@/lib/auth/staff';
-import { countCases, EMERGENCY_SERVICES, FLAG_REASONS, listCases, officersFor, SEVERITIES, TABS, type Tab } from '@/lib/cases';
+import { CO_PAGE_SIZE, countCases, EMERGENCY_SERVICES, FLAG_REASONS, listCases, officersFor, SEVERITIES, TABS, type Tab } from '@/lib/cases';
 import { db } from '@/lib/db';
 import { formatTimeLeft } from '@/lib/deadlines';
 import { formatCaseHistory, getCaseHistoryRows } from '@/lib/history';
@@ -12,27 +12,34 @@ import { Deck, type Card } from './deck';
 
 const TAB_LABELS = { queue: 'tabQueue', held: 'tabHeld', flagged: 'tabFlagged', assigned: 'tabAssigned' } as const;
 
-export default async function ComplaintOfficer({ searchParams }: { searchParams: Promise<{ tab?: string; registered?: string }> }) {
+export default async function ComplaintOfficer({ searchParams }: { searchParams: Promise<{ tab?: string; registered?: string; page?: string }> }) {
   const staff = await requireRole('complaint_officer');
   const { t, name, lang } = await getI18n();
   const params = await searchParams;
   const tab: Tab = params.tab && Object.hasOwn(TABS, params.tab) ? (params.tab as Tab) : 'queue';
+  const requestedPage = Math.max(1, Number.parseInt(params.page ?? '1', 10) || 1);
   const wards = staff.wards.map((w) => w.code);
   const sql = db();
-  const [rows, counts, types, allDepartments, wardRows] = await Promise.all([
-    listCases(wards, tab),
+  const [counts, types, allDepartments, wardRows] = await Promise.all([
     countCases(wards),
     sql<{ code: string; name: string; department: string; deadline_hours: number }[]>`
       SELECT code, name, department, deadline_hours FROM complaint_types ORDER BY code`,
     sql<{ code: string; name: string; outside_agency: boolean }[]>`SELECT code, name, outside_agency FROM departments ORDER BY code`,
     sql<{ code: string; name: string }[]>`SELECT code, name FROM wards`,
   ]);
+  const totalInTab = counts[tab];
+  const totalPages = Math.max(1, Math.ceil(totalInTab / CO_PAGE_SIZE));
+  const page = Math.min(requestedPage, totalPages);
+  const canEditRules = tab === 'queue' || tab === 'held';
+  const [rows, catalogueRules] = await Promise.all([
+    listCases(wards, tab, page),
+    canEditRules ? listCatalogueRules() : Promise.resolve([]),
+  ]);
   const departments = allDepartments.filter((d) => !d.outside_agency);
-  const [officers, historyByTarget, rulesByCase, catalogueRules] = await Promise.all([
+  const [officers, historyByTarget, rulesByCase] = await Promise.all([
     tab === 'queue' && rows.length ? officersFor(rows.map((r) => r.id)) : Promise.resolve({} as Awaited<ReturnType<typeof officersFor>>),
     rows.length ? getCaseHistoryRows(rows.map((r) => r.tracking_number)) : Promise.resolve({} as Awaited<ReturnType<typeof getCaseHistoryRows>>),
     rows.length ? getComplaintRules(rows.map((r) => r.id)) : Promise.resolve({} as Awaited<ReturnType<typeof getComplaintRules>>),
-    listCatalogueRules(),
   ]);
 
   const typeName = new Map(types.map((x) => [x.code, name('complaint_types', x.code, x.name)]));
@@ -97,8 +104,6 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
               type: r.suggested_type ?? '',
               severity: r.suggested_severity ?? '',
               suggestedDeadlineUrgent: r.suggested_deadline_urgent,
-              department: departmentOfType,
-              typeDeadlines: deadlineOfType,
               officers: (officers[r.id] ?? []).map((o) => ({
                 id: o.id,
                 department: o.department,
@@ -183,19 +188,50 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
       {cards.length === 0 ? (
         <p className="mt-6 text-slate-600">{t('noCases')}</p>
       ) : (
-        <Deck
-          key={tab}
-          cards={cards}
-          catalogue={catalogueRules}
-          labels={Object.fromEntries(labelKeys.map((k) => [k, t(k)])) as Record<(typeof labelKeys)[number], string>}
-          lists={{
-            types: types.map((x) => ({ value: x.code, label: typeName.get(x.code)! })),
-            departments: departments.map((d) => ({ value: d.code, label: name('departments', d.code, d.name) })),
-            severities: options(SEVERITIES),
-            reasons: options(FLAG_REASONS),
-            emergencyServices: emergencyOptions,
-          }}
-        />
+        <>
+          <Deck
+            key={`${tab}-${page}`}
+            cards={cards}
+            catalogue={catalogueRules}
+            labels={Object.fromEntries(labelKeys.map((k) => [k, t(k)])) as Record<(typeof labelKeys)[number], string>}
+            lists={{
+              types: types.map((x) => ({ value: x.code, label: typeName.get(x.code)! })),
+              departments: departments.map((d) => ({ value: d.code, label: name('departments', d.code, d.name) })),
+              severities: options(SEVERITIES),
+              reasons: options(FLAG_REASONS),
+              emergencyServices: emergencyOptions,
+              departmentOfType,
+              typeDeadlines: deadlineOfType,
+            }}
+          />
+          {totalPages > 1 && (
+            <nav aria-label={t('pageOfTotal', { page, total: totalPages, n: totalInTab })} className="mt-4 flex items-center justify-between gap-2 text-sm">
+              {page > 1 ? (
+                <Link
+                  href={`/complaint-officer?tab=${tab}&page=${page - 1}`}
+                  prefetch={false}
+                  className="rounded-md border border-slate-300 bg-white px-3 py-2 font-medium hover:bg-slate-50"
+                >
+                  ‹ {t('previous')}
+                </Link>
+              ) : (
+                <span className="rounded-md border border-slate-200 px-3 py-2 text-slate-400">‹ {t('previous')}</span>
+              )}
+              <span className="text-slate-600">{t('pageOfTotal', { page, total: totalPages, n: totalInTab })}</span>
+              {page < totalPages ? (
+                <Link
+                  href={`/complaint-officer?tab=${tab}&page=${page + 1}`}
+                  prefetch={false}
+                  className="rounded-md border border-slate-300 bg-white px-3 py-2 font-medium hover:bg-slate-50"
+                >
+                  {t('next')} ›
+                </Link>
+              ) : (
+                <span className="rounded-md border border-slate-200 px-3 py-2 text-slate-400">{t('next')} ›</span>
+              )}
+            </nav>
+          )}
+        </>
       )}
     </>
   );

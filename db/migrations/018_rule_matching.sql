@@ -1,7 +1,7 @@
 -- migrate:up
-ALTER TYPE audit_action ADD VALUE 'rule_accepted';
-ALTER TYPE audit_action ADD VALUE 'rule_removed';
-ALTER TYPE audit_action ADD VALUE 'rule_attached';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'rule_accepted';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'rule_removed';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'rule_attached';
 
 ALTER TABLE rules
   ADD COLUMN embedding vector(1536),

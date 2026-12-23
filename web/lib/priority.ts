@@ -97,7 +97,7 @@ export function overrideCasePriority(
       SELECT tracking_number, status::text AS status, officer_id,
              priority_override::text AS priority_override, priority_override_reason
         FROM complaints
-       WHERE id = ${caseId} AND ward::text = ANY(${actor.wards.map((w) => w.code)})
+       WHERE id = ${caseId} AND ward = ANY(${actor.wards.map((w) => w.code)}::ward_code[])
        FOR UPDATE`;
 
     if (!c || !allowedStatuses.includes(c.status)) return false;

@@ -1,13 +1,13 @@
 -- migrate:up
-ALTER TYPE complaint_status ADD VALUE 'assigned';
-ALTER TYPE complaint_status ADD VALUE 'returned';   -- sent back by the Field Officer
-ALTER TYPE complaint_status ADD VALUE 'on_hold';
-ALTER TYPE complaint_status ADD VALUE 'flagged';    -- waiting for the Ward Officer
-ALTER TYPE audit_action ADD VALUE 'complaint_registered';
-ALTER TYPE audit_action ADD VALUE 'case_assigned';
-ALTER TYPE audit_action ADD VALUE 'case_held';
-ALTER TYPE audit_action ADD VALUE 'case_resumed';
-ALTER TYPE audit_action ADD VALUE 'case_flagged';
+ALTER TYPE complaint_status ADD VALUE IF NOT EXISTS 'assigned';
+ALTER TYPE complaint_status ADD VALUE IF NOT EXISTS 'returned';   -- sent back by the Field Officer
+ALTER TYPE complaint_status ADD VALUE IF NOT EXISTS 'on_hold';
+ALTER TYPE complaint_status ADD VALUE IF NOT EXISTS 'flagged';    -- waiting for the Ward Officer
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'complaint_registered';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'case_assigned';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'case_held';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'case_resumed';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'case_flagged';
 
 CREATE TYPE severity AS ENUM ('low','medium','high');
 CREATE TYPE complaint_source AS ENUM ('online','walk_in','phone');

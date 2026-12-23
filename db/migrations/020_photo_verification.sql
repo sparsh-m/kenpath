@@ -1,9 +1,9 @@
 -- migrate:up
-ALTER TYPE complaint_status ADD VALUE 'completion_review';
+ALTER TYPE complaint_status ADD VALUE IF NOT EXISTS 'completion_review';
 
-ALTER TYPE audit_action ADD VALUE 'completion_flagged';
-ALTER TYPE audit_action ADD VALUE 'completion_accepted';
-ALTER TYPE audit_action ADD VALUE 'completion_returned';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'completion_flagged';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'completion_accepted';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'completion_returned';
 
 ALTER TABLE complaints
   ADD COLUMN completion_return_reason text CHECK (length(completion_return_reason) <= 500);

@@ -498,5 +498,8 @@
   "actor_unknown": "Unknown",
   "duplicateInBatch": "duplicate in same upload",
   "wardNavAriaLabel": "Ward Officer sections",
-  "submittingCompletion": "Submitting…"
+  "submittingCompletion": "Submitting…",
+  "pageOfTotal": "Page {page} of {total} ({n} cases)",
+  "spotsShowingTop": "Showing top {shown} of {total} spots",
+  "spotsCasesShowingTop": "Showing {shown} of {total} complaints (active & newest first)"
 }

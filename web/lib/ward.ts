@@ -139,7 +139,7 @@ export async function listWardCases(wards: string[], tab: WardTab) {
            c.department::text AS department, c.severity::text AS severity,
            c.urgency, c.urgency_model,
            prio.priority_score, c.priority_override::text AS priority_override, c.priority_override_reason,
-           counts.repeat_count, counts.duplicate_count,
+           c.repeat_count, c.duplicate_count,
            c.created_at, c.deadline_at,
            (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
            case_time_left_seconds(c.status, c.deadline_at) AS time_left_seconds,
@@ -158,11 +158,7 @@ export async function listWardCases(wards: string[], tab: WardTab) {
            ) AS photos
       FROM complaints c
       CROSS JOIN LATERAL (
-        SELECT case_spot_repeat_count(c.id, c.ward, c.location, c.created_at) AS repeat_count,
-               case_duplicate_count(c.id) AS duplicate_count
-      ) counts
-      CROSS JOIN LATERAL (
-        SELECT case_priority_score(c.urgency, c.priority_override, c.status, c.deadline_at, c.deadline_hours, counts.repeat_count, counts.duplicate_count) AS priority_score
+        SELECT case_priority_score(c.urgency, c.priority_override, c.status, c.deadline_at, c.deadline_hours, c.repeat_count, c.duplicate_count) AS priority_score
       ) prio
       LEFT JOIN users o ON o.id = c.officer_id
       LEFT JOIN LATERAL (
@@ -185,7 +181,7 @@ export async function listWardCases(wards: string[], tab: WardTab) {
          WHERE cmp.complaint_id = c.id
          ORDER BY cmp.submitted_at DESC, cmp.id DESC LIMIT 1
       ) comp ON true
-     WHERE c.ward::text = ANY(${wards}) AND c.status::text = ANY(${[...WARD_TABS[tab]]})
+     WHERE c.ward = ANY(${wards}::ward_code[]) AND c.status = ANY(${[...WARD_TABS[tab]]}::complaint_status[])
      ORDER BY CASE WHEN ${tab} = 'decided' THEN coalesce(c.closed_at, rev.decided_at) END DESC NULLS LAST,
               (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) DESC,
               CASE c.priority_override WHEN 'high' THEN 2 WHEN 'low' THEN 0 ELSE 1 END DESC,
@@ -202,7 +198,7 @@ export async function countWardCases(wards: string[]) {
   const rows = await db()<{ status: string; n: number }[]>`
     SELECT status::text AS status, count(*)::int AS n
       FROM complaints
-     WHERE ward::text = ANY(${wards}) AND status IN ('inspected', 'completion_review', 'flagged', 'approved', 'rejected', 'closed')
+     WHERE ward = ANY(${wards}::ward_code[]) AND status IN ('inspected', 'completion_review', 'flagged', 'approved', 'rejected', 'closed')
      GROUP BY 1`;
   const of = new Map(rows.map((r) => [r.status, r.n]));
   return Object.fromEntries(
@@ -233,7 +229,7 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
            t.completion_proof::text AS completion_proof,
            c.urgency, c.urgency_model,
            prio.priority_score, c.priority_override::text AS priority_override, c.priority_override_reason,
-           counts.repeat_count, counts.duplicate_count,
+           c.repeat_count, c.duplicate_count,
            ST_X(c.location) AS lng, ST_Y(c.location) AS lat, c.accuracy_m,
            c.created_at, c.deadline_at, c.closed_at,
            (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
@@ -251,11 +247,7 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
            ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
       FROM complaints c
       CROSS JOIN LATERAL (
-        SELECT case_spot_repeat_count(c.id, c.ward, c.location, c.created_at) AS repeat_count,
-               case_duplicate_count(c.id) AS duplicate_count
-      ) counts
-      CROSS JOIN LATERAL (
-        SELECT case_priority_score(c.urgency, c.priority_override, c.status, c.deadline_at, c.deadline_hours, counts.repeat_count, counts.duplicate_count) AS priority_score
+        SELECT case_priority_score(c.urgency, c.priority_override, c.status, c.deadline_at, c.deadline_hours, c.repeat_count, c.duplicate_count) AS priority_score
       ) prio
       LEFT JOIN complaint_types t ON t.code = c.type
       LEFT JOIN users u ON u.id = c.citizen_id
@@ -266,56 +258,55 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
          WHERE complaint_id = c.id AND submitted_at IS NOT NULL
          ORDER BY submitted_at DESC, id DESC LIMIT 1
       ) sub ON true
-     WHERE c.id = ${caseId} AND c.ward::text = ANY(${wards})
+     WHERE c.id = ${caseId} AND c.ward = ANY(${wards}::ward_code[])
        AND c.status IN ('inspected', 'completion_review', 'flagged', 'approved', 'rejected', 'closed')`;
   if (!c) return null;
 
-  const [inspection] = await sql<InspectionRecord[]>`
-    SELECT id, checklist_results, remarks, severity::text AS severity, estimated_cost::text AS estimated_cost,
-           supplier_ref, ai_gaps, ai_draft, ai_model, report, submitted_at, updated_at
-      FROM inspections
-     WHERE complaint_id = ${caseId} AND submitted_at IS NOT NULL
-     ORDER BY submitted_at DESC, id DESC
-     LIMIT 1`;
-
-  const inspectionPhotoChecks: PhotoCheckSummary[] = inspection
-    ? [
-        ...(await sql<PhotoCheckSummary[]>`
-          SELECT p.id::text AS id, p.capture_source, p.captured_at, p.capture_distance_m, p.capture_accuracy_m,
-                 p.exif_meta, p.c2pa_present, p.ai_authenticity_flags, p.reused_from_photo_id::text AS reused_from_photo_id,
-                 rc.tracking_number AS reused_from_tracking
-            FROM complaint_photos p
-            JOIN inspections i ON i.id = p.inspection_id
-            LEFT JOIN complaint_photos rp ON rp.id = p.reused_from_photo_id
-            LEFT JOIN complaints rc ON rc.id = rp.complaint_id
-           WHERE p.complaint_id = ${caseId} AND p.kind = 'inspection' AND i.submitted_at IS NOT NULL
-           ORDER BY p.created_at, p.id`),
-      ]
-    : [];
-  const inspectionPhotos = inspectionPhotoChecks.map((p) => p.id);
-
-  const [openReview] = await sql<WardReviewRecord[]>`
-    SELECT id, decision::text AS decision, reason, order_text, duplicate_of_id,
-           NULL::text AS duplicate_of_tracking, NULL::text AS ward_officer,
-           ai_status::text AS ai_status, ai_summary, ai_contradictions, ai_order_draft, ai_model, ai_generated_at, decided_at
-      FROM ward_reviews
-     WHERE complaint_id = ${caseId} AND decided_at IS NULL
-     LIMIT 1`;
-
-  const reviews = await sql<WardReviewRecord[]>`
-    SELECT wr.id, wr.decision::text AS decision, wr.reason, wr.order_text, wr.duplicate_of_id,
-           dup.tracking_number AS duplicate_of_tracking,
-           CASE WHEN wo.id IS NOT NULL THEN wo.staff_id || ' · ' || wo.name ELSE NULL END AS ward_officer,
-           wr.ai_status::text AS ai_status, wr.ai_summary, wr.ai_contradictions, wr.ai_order_draft, wr.ai_model, wr.ai_generated_at, wr.decided_at
-      FROM ward_reviews wr
-      LEFT JOIN users wo ON wo.id = wr.ward_officer_id
-      LEFT JOIN complaints dup ON dup.id = wr.duplicate_of_id
-     WHERE wr.complaint_id = ${caseId} AND wr.decided_at IS NOT NULL
-     ORDER BY wr.decided_at DESC, wr.id DESC`;
-
-  const duplicateCandidates =
+  const [
+    [inspection],
+    rawInspectionPhotoChecks,
+    [openReview],
+    reviews,
+    duplicateCandidates,
+    rawCompletions,
+    rawCompletionPhotos,
+  ] = await Promise.all([
+    sql<InspectionRecord[]>`
+      SELECT id, checklist_results, remarks, severity::text AS severity, estimated_cost::text AS estimated_cost,
+             supplier_ref, ai_gaps, ai_draft, ai_model, report, submitted_at, updated_at
+        FROM inspections
+       WHERE complaint_id = ${caseId} AND submitted_at IS NOT NULL
+       ORDER BY submitted_at DESC, id DESC
+       LIMIT 1`,
+    sql<PhotoCheckSummary[]>`
+      SELECT p.id::text AS id, p.capture_source, p.captured_at, p.capture_distance_m, p.capture_accuracy_m,
+             p.exif_meta, p.c2pa_present, p.ai_authenticity_flags, p.reused_from_photo_id::text AS reused_from_photo_id,
+             rc.tracking_number AS reused_from_tracking
+        FROM complaint_photos p
+        JOIN inspections i ON i.id = p.inspection_id
+        LEFT JOIN complaint_photos rp ON rp.id = p.reused_from_photo_id
+        LEFT JOIN complaints rc ON rc.id = rp.complaint_id
+       WHERE p.complaint_id = ${caseId} AND p.kind = 'inspection' AND i.submitted_at IS NOT NULL
+       ORDER BY p.created_at, p.id`,
+    sql<WardReviewRecord[]>`
+      SELECT id, decision::text AS decision, reason, order_text, duplicate_of_id,
+             NULL::text AS duplicate_of_tracking, NULL::text AS ward_officer,
+             ai_status::text AS ai_status, ai_summary, ai_contradictions, ai_order_draft, ai_model, ai_generated_at, decided_at
+        FROM ward_reviews
+       WHERE complaint_id = ${caseId} AND decided_at IS NULL
+       LIMIT 1`,
+    sql<WardReviewRecord[]>`
+      SELECT wr.id, wr.decision::text AS decision, wr.reason, wr.order_text, wr.duplicate_of_id,
+             dup.tracking_number AS duplicate_of_tracking,
+             CASE WHEN wo.id IS NOT NULL THEN wo.staff_id || ' · ' || wo.name ELSE NULL END AS ward_officer,
+             wr.ai_status::text AS ai_status, wr.ai_summary, wr.ai_contradictions, wr.ai_order_draft, wr.ai_model, wr.ai_generated_at, wr.decided_at
+        FROM ward_reviews wr
+        LEFT JOIN users wo ON wo.id = wr.ward_officer_id
+        LEFT JOIN complaints dup ON dup.id = wr.duplicate_of_id
+       WHERE wr.complaint_id = ${caseId} AND wr.decided_at IS NOT NULL
+       ORDER BY wr.decided_at DESC, wr.id DESC`,
     c.status === 'flagged'
-      ? await sql<DuplicateCandidate[]>`
+      ? sql<DuplicateCandidate[]>`
           SELECT cand.id, cand.tracking_number, cand.type::text AS type, cand.suggested_type::text AS suggested_type,
                  cand.status::text AS status, left(cand.description, 120) AS description,
                  (cdc.candidate_id IS NOT NULL) AS ai_matched,
@@ -329,33 +320,32 @@ export async function getWardCase(wards: string[], caseId: string): Promise<Ward
                     cdc.distance_m ASC NULLS LAST,
                     cand.created_at DESC
            LIMIT 30`
-      : [];
+      : Promise.resolve([] as DuplicateCandidate[]),
+    sql<Omit<WardCompletionRecord, 'photos'>[]>`
+      SELECT comp.id,
+             CASE WHEN co.id IS NOT NULL THEN co.staff_id || ' · ' || co.name ELSE NULL END AS officer,
+             comp.note, comp.submitted_at,
+             comp.ai_status::text AS ai_status,
+             comp.ai_improvement, comp.ai_improvement_note, comp.ai_model,
+             comp.ward_decision::text AS ward_decision, comp.ward_reason, comp.ward_decided_at
+        FROM completions comp
+        LEFT JOIN users co ON co.id = comp.officer_id
+       WHERE comp.complaint_id = ${caseId}
+       ORDER BY comp.submitted_at DESC, comp.id DESC`,
+    sql<(PhotoCheckSummary & { completion_id: string | null })[]>`
+      SELECT p.id::text AS id, p.completion_id::text AS completion_id,
+             p.capture_source, p.captured_at, p.capture_distance_m, p.capture_accuracy_m,
+             p.exif_meta, p.c2pa_present, p.ai_authenticity_flags, p.reused_from_photo_id::text AS reused_from_photo_id,
+             rc.tracking_number AS reused_from_tracking
+        FROM complaint_photos p
+        LEFT JOIN complaint_photos rp ON rp.id = p.reused_from_photo_id
+        LEFT JOIN complaints rc ON rc.id = rp.complaint_id
+       WHERE p.complaint_id = ${caseId} AND p.kind = 'completion'
+       ORDER BY p.created_at, p.id`,
+  ]);
 
-  const rawCompletions = await sql<Omit<WardCompletionRecord, 'photos'>[]>`
-    SELECT comp.id,
-           CASE WHEN co.id IS NOT NULL THEN co.staff_id || ' · ' || co.name ELSE NULL END AS officer,
-           comp.note, comp.submitted_at,
-           comp.ai_status::text AS ai_status,
-           comp.ai_improvement, comp.ai_improvement_note, comp.ai_model,
-           comp.ward_decision::text AS ward_decision, comp.ward_reason, comp.ward_decided_at
-      FROM completions comp
-      LEFT JOIN users co ON co.id = comp.officer_id
-     WHERE comp.complaint_id = ${caseId}
-     ORDER BY comp.submitted_at DESC, comp.id DESC`;
-
-  const rawCompletionPhotos =
-    rawCompletions.length > 0
-      ? await sql<(PhotoCheckSummary & { completion_id: string | null })[]>`
-          SELECT p.id::text AS id, p.completion_id::text AS completion_id,
-                 p.capture_source, p.captured_at, p.capture_distance_m, p.capture_accuracy_m,
-                 p.exif_meta, p.c2pa_present, p.ai_authenticity_flags, p.reused_from_photo_id::text AS reused_from_photo_id,
-                 rc.tracking_number AS reused_from_tracking
-            FROM complaint_photos p
-            LEFT JOIN complaint_photos rp ON rp.id = p.reused_from_photo_id
-            LEFT JOIN complaints rc ON rc.id = rp.complaint_id
-           WHERE p.complaint_id = ${caseId} AND p.kind = 'completion'
-           ORDER BY p.created_at, p.id`
-      : [];
+  const inspectionPhotoChecks: PhotoCheckSummary[] = inspection ? [...rawInspectionPhotoChecks] : [];
+  const inspectionPhotos = inspectionPhotoChecks.map((p) => p.id);
 
   const photosByCompletion = new Map<string, PhotoCheckSummary[]>();
   for (const row of rawCompletionPhotos) {
@@ -410,7 +400,7 @@ function onWardCase(
     const [c] = await sql<LockedWardCase[]>`
       SELECT id, tracking_number, status, ward::text AS ward, officer_id, flag_reason::text AS flag_reason
         FROM complaints
-       WHERE id = ${caseId} AND ward::text = ANY(${actor.wards.map((w) => w.code)})
+       WHERE id = ${caseId} AND ward = ANY(${actor.wards.map((w) => w.code)}::ward_code[])
        FOR UPDATE`;
     return c && from.includes(c.status) ? work(sql, c) : { ok: false, error: 'caseInvalid' };
   });
@@ -921,13 +911,9 @@ export async function summarizeWardCase(
            coalesce(c.checklist, '{}') AS checklist,
            c.ai_emergency, c.ai_emergency_reason, c.emergency_referred_at,
            c.ai_other_agency, c.ai_other_agency_name, c.ai_other_agency_reason,
-           counts.repeat_count, counts.duplicate_count
+           c.repeat_count, c.duplicate_count
       FROM complaints c
       JOIN wards w ON w.code = c.ward
-      CROSS JOIN LATERAL (
-        SELECT case_spot_repeat_count(c.id, c.ward, c.location, c.created_at) AS repeat_count,
-               case_duplicate_count(c.id) AS duplicate_count
-      ) counts
       LEFT JOIN complaint_types t ON t.code = coalesce(c.type, c.suggested_type)
       LEFT JOIN categories cat ON cat.code = t.category
       LEFT JOIN departments d ON d.code = c.department

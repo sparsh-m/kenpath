@@ -1,13 +1,13 @@
 -- migrate:up
-ALTER TYPE complaint_status ADD VALUE 'approved';
-ALTER TYPE complaint_status ADD VALUE 'rejected';
-ALTER TYPE complaint_status ADD VALUE 'closed';
+ALTER TYPE complaint_status ADD VALUE IF NOT EXISTS 'approved';
+ALTER TYPE complaint_status ADD VALUE IF NOT EXISTS 'rejected';
+ALTER TYPE complaint_status ADD VALUE IF NOT EXISTS 'closed';
 
-ALTER TYPE audit_action ADD VALUE 'case_approved';
-ALTER TYPE audit_action ADD VALUE 'ward_returned';
-ALTER TYPE audit_action ADD VALUE 'case_rejected';
-ALTER TYPE audit_action ADD VALUE 'flag_closed';
-ALTER TYPE audit_action ADD VALUE 'flag_returned';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'case_approved';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'ward_returned';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'case_rejected';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'flag_closed';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'flag_returned';
 
 CREATE TYPE ward_decision AS ENUM ('approved', 'returned', 'rejected', 'flag_closed', 'flag_returned');
 

@@ -23,11 +23,16 @@ export async function register() {
   const parsed = Number(process.env.DEADLINE_SWEEP_INTERVAL_MS);
   const intervalMs = Number.isFinite(parsed) && parsed >= 500 ? parsed : DEFAULT_INTERVAL_MS;
 
+  let isRunning = false;
   const run = async () => {
+    if (isRunning) return;
+    isRunning = true;
     try {
       await sweepOverdueCases();
     } catch (err) {
       console.error('deadline sweep failed:', (err as Error).message);
+    } finally {
+      isRunning = false;
     }
   };
 

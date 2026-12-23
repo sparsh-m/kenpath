@@ -1,5 +1,5 @@
 -- migrate:up
-ALTER TYPE audit_action ADD VALUE 'priority_overridden';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'priority_overridden';
 
 ALTER TABLE complaints
   ADD COLUMN description_en text CHECK (length(description_en) <= 2000),

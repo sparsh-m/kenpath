@@ -183,9 +183,10 @@ export function RulesPanel({
               <option value="">{labels.ruleAttachSelect}</option>
               {available.map((opt) => {
                 const isRel = effectiveType ? opt.mapped_types.includes(effectiveType) : false;
+                const shortSummary = opt.summary.length > 68 ? `${opt.summary.slice(0, 67)}…` : opt.summary;
                 return (
                   <option key={opt.key} value={opt.key}>
-                    {`${isRel ? `[${labels.ruleRelevantTag}] ` : ''}${opt.document_title} · § ${opt.section} — ${opt.summary}`}
+                    {`${isRel ? `[${labels.ruleRelevantTag}] ` : ''}${opt.document_title} · § ${opt.section} — ${shortSummary}`}
                   </option>
                 );
               })}

@@ -1,7 +1,7 @@
 -- migrate:up
 CREATE EXTENSION IF NOT EXISTS vector;
 
-ALTER TYPE audit_action ADD VALUE 'emergency_referred';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'emergency_referred';
 
 ALTER TABLE complaints
   ADD COLUMN embedding vector(1536),

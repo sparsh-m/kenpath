@@ -1,5 +1,5 @@
 -- migrate:up
-ALTER TYPE audit_action ADD VALUE 'case_closed';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'case_closed';
 
 CREATE TABLE completions (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

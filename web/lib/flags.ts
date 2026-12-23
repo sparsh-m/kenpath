@@ -122,6 +122,7 @@ export async function analyzeFlags(complaintId: string) {
              AND c2.status <> 'rejected'
              AND c2.created_at >= target.created_at - interval '30 days'
              AND c2.created_at <= target.created_at + interval '1 day'
+             AND ST_DWithin(c2.location::geography, target.location::geography, 150)
              AND (
                (
                  c2.embedding IS NOT NULL
@@ -161,6 +162,7 @@ export async function analyzeFlags(complaintId: string) {
              AND c2.status <> 'rejected'
              AND c2.created_at >= target.created_at - interval '30 days'
              AND c2.created_at <= target.created_at + interval '1 day'
+             AND ST_DWithin(c2.location::geography, target.location::geography, 50)
              AND (
                (
                  target.eff_type IS NOT NULL
@@ -180,10 +182,12 @@ export async function analyzeFlags(complaintId: string) {
 
     await transaction(async (tx) => {
       await tx`DELETE FROM complaint_duplicate_candidates WHERE complaint_id = ${complaintId}`;
-      for (const m of matches) {
+      if (matches.length > 0) {
         await tx`
           INSERT INTO complaint_duplicate_candidates (complaint_id, candidate_id, similarity, distance_m, match_method)
-          VALUES (${complaintId}, ${m.candidate_id}, ${m.similarity}, ${m.distance_m}, ${m.match_method})
+          SELECT ${complaintId}, x.candidate_id, x.similarity, x.distance_m, x.match_method
+            FROM jsonb_to_recordset(${tx.json(matches)})
+              AS x(candidate_id bigint, similarity real, distance_m real, match_method text)
           ON CONFLICT (complaint_id, candidate_id) DO UPDATE
             SET similarity = excluded.similarity,
                 distance_m = excluded.distance_m,

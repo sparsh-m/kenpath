@@ -1,5 +1,5 @@
 -- migrate:up
-ALTER TYPE audit_action ADD VALUE 'ward_question_asked';
+ALTER TYPE audit_action ADD VALUE IF NOT EXISTS 'ward_question_asked';
 
 DO $$
 BEGIN

@@ -1,5 +1,4 @@
 // Deadline tracking, background overdue sweeper (T3, D48), and time-left formatting (X4).
-import { record } from '@/lib/audit';
 import { transaction } from '@/lib/db';
 
 const SWEEP_BATCH = 100;
@@ -34,15 +33,12 @@ export async function sweepOverdueCases(): Promise<number> {
       const ids = rows.map((r) => r.id);
       await sql`UPDATE complaints SET overdue_at = now() WHERE id = ANY(${ids}::bigint[])`;
 
-      for (const r of rows) {
-        await record(sql, {
-          actor: 'server',
-          action: 'case_overdue',
-          target: r.tracking_number,
-          old: { overdue: false },
-          new: { status: r.status, deadline_at: r.deadline_at.toISOString() },
-        });
-      }
+      const auditRows = rows.map((r) => ({
+        target: r.tracking_number,
+        old_value: { overdue: false },
+        new_value: { status: r.status, deadline_at: r.deadline_at.toISOString() },
+      }));
+      await sql`SELECT record_overdue_audit_batch(${sql.json(auditRows)})`;
       return rows.length;
     });
 

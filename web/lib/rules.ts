@@ -50,12 +50,9 @@ export type ComplaintRuleItem = {
 
 export type CatalogueRuleOption = {
   key: string;
-  document_key: string;
   document_title: string;
   section: string;
-  kind: RuleKind;
   summary: string;
-  checked: boolean;
   mapped_types: string[];
 };
 
@@ -395,12 +392,9 @@ export async function getComplaintRules(caseIds: string[]): Promise<Record<strin
 export async function listCatalogueRules(): Promise<CatalogueRuleOption[]> {
   const rows = await db()<CatalogueRuleOption[]>`
     SELECT r.key,
-           r.document AS document_key,
            d.title AS document_title,
            r.section,
-           r.kind::text AS kind,
            r.summary,
-           r.checked,
            ARRAY(SELECT type::text FROM rule_complaint_types WHERE rule = r.key ORDER BY type) AS mapped_types
       FROM rules r
       JOIN rule_documents d ON d.key = r.document
@@ -437,7 +431,7 @@ function withAuthorizedCase(
     const [c] = await sql<{ tracking_number: string; status: string; officer_id: string | null }[]>`
       SELECT tracking_number, status::text AS status, officer_id
         FROM complaints
-       WHERE id = ${caseId} AND ward::text = ANY(${actor.wards.map((w) => w.code)})
+       WHERE id = ${caseId} AND ward = ANY(${actor.wards.map((w) => w.code)}::ward_code[])
        FOR UPDATE`;
     if (!c || !allowedStatuses.includes(c.status)) return { error: 'caseInvalid' };
     if (actor.role === 'field_officer' && c.officer_id !== actor.id) return { error: 'caseInvalid' };

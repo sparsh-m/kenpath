@@ -4,6 +4,9 @@ import { db } from '@/lib/db';
 export const SPOT_WINDOWS = ['30d', '90d', 'all'] as const;
 export type SpotWindow = (typeof SPOT_WINDOWS)[number];
 
+export const MAX_SPOTS = 50;
+export const MAX_CASES_PER_SPOT = 10;
+
 export type SpotCaseItem = {
   id: string;
   tracking_number: string;
@@ -14,7 +17,6 @@ export type SpotCaseItem = {
   description: string | null;
   created_at: Date;
   overdue: boolean;
-  priority_score: number;
   lng: number;
   lat: number;
 };
@@ -28,7 +30,6 @@ export type RepeatSpot = {
   total_count: number;
   active_count: number;
   overdue_count: number;
-  max_priority_score: number;
   centroid_lng: number;
   centroid_lat: number;
   radius_m: number;
@@ -37,6 +38,13 @@ export type RepeatSpot = {
   first_seen: Date;
   last_seen: Date;
   cases: SpotCaseItem[];
+};
+
+export type RepeatSpotList = {
+  spots: RepeatSpot[];
+  totalSpots: number;
+  activeSpots: number;
+  totalComplaintsInSpots: number;
 };
 
 type RawSpotRow = SpotCaseItem & {
@@ -84,8 +92,10 @@ function mostFrequent(values: Array<string | null>): string | null {
  * Uses PostGIS DBSCAN (50 m in EPSG:32643, same effective type, minpoints = 2) and merges
  * `complaint_duplicate_candidates` / vector-spatial matches (`<= 150 m`, cosine `>= 0.72`).
  */
-export async function listRepeatSpots(wards: string[], window: SpotWindow = '90d'): Promise<RepeatSpot[]> {
-  if (wards.length === 0) return [];
+export async function listRepeatSpots(wards: string[], window: SpotWindow = '90d'): Promise<RepeatSpotList> {
+  if (wards.length === 0) {
+    return { spots: [], totalSpots: 0, activeSpots: 0, totalComplaintsInSpots: 0 };
+  }
   const days = window === '30d' ? 30 : window === '90d' ? 90 : null;
   const sql = db();
 
@@ -100,22 +110,19 @@ export async function listRepeatSpots(wards: string[], window: SpotWindow = '90d
            c.description,
            c.created_at,
            (c.status NOT IN ('rejected', 'closed') AND c.deadline_at IS NOT NULL AND (c.overdue_at IS NOT NULL OR c.deadline_at <= now())) AS overdue,
-           case_priority_score(
-             c.urgency, c.priority_override, c.status, c.deadline_at, c.deadline_hours,
-             case_spot_repeat_count(c.id, c.ward, c.location, c.created_at),
-             case_duplicate_count(c.id)
-           ) AS priority_score,
            ST_X(c.location) AS lng,
            ST_Y(c.location) AS lat,
            ST_ClusterDBSCAN(ST_Transform(c.location, 32643), eps := 50, minpoints := 2)
              OVER (PARTITION BY c.ward, coalesce(c.type::text, c.suggested_type::text, '_unknown')) AS spatial_cid
       FROM complaints c
-     WHERE c.ward::text = ANY(${wards})
+     WHERE c.ward = ANY(${wards}::ward_code[])
        AND c.status <> 'rejected'
        AND (${days}::integer IS NULL OR c.created_at >= now() - make_interval(days => ${days ?? 0}))
      ORDER BY c.created_at DESC, c.id DESC`;
 
-  if (rows.length < 2) return [];
+  if (rows.length < 2) {
+    return { spots: [], totalSpots: 0, activeSpots: 0, totalComplaintsInSpots: 0 };
+  }
 
   const ids = rows.map((r) => r.id);
   const [candPairs, embPairs] = await Promise.all([
@@ -137,9 +144,10 @@ export async function listRepeatSpots(wards: string[], window: SpotWindow = '90d
              (1 - (c1.embedding <=> c2.embedding))::real AS similarity
         FROM complaints c1
         JOIN complaints c2 ON c2.id > c1.id
-       WHERE c1.id = ANY(${ids}::bigint[])
+       WHERE c1.ward = ANY(${wards}::ward_code[])
+         AND c2.ward = c1.ward
+         AND c1.id = ANY(${ids}::bigint[])
          AND c2.id = ANY(${ids}::bigint[])
-         AND c1.ward = c2.ward
          AND c1.embedding IS NOT NULL
          AND c2.embedding IS NOT NULL
          AND ST_DWithin(c1.location::geography, c2.location::geography, 150)
@@ -243,7 +251,6 @@ export async function listRepeatSpots(wards: string[], window: SpotWindow = '90d
       total_count: members.length,
       active_count: members.filter((m) => m.status !== 'closed').length,
       overdue_count: members.filter((m) => m.overdue).length,
-      max_priority_score: Math.max(...members.map((m) => m.priority_score)),
       centroid_lng: centroidLng,
       centroid_lat: centroidLat,
       radius_m: radiusM,
@@ -251,7 +258,7 @@ export async function listRepeatSpots(wards: string[], window: SpotWindow = '90d
       max_similarity: pairMaxSim.get(root) ?? null,
       first_seen: firstSeen,
       last_seen: lastSeen,
-      cases: sortedCases.map(({ ward: _w, spatial_cid: _s, ...c }) => c),
+      cases: sortedCases.slice(0, MAX_CASES_PER_SPOT).map(({ ward: _w, spatial_cid: _s, ...c }) => c),
     });
   }
 
@@ -259,9 +266,13 @@ export async function listRepeatSpots(wards: string[], window: SpotWindow = '90d
     if ((a.active_count > 0) !== (b.active_count > 0)) return b.active_count - a.active_count;
     if (a.total_count !== b.total_count) return b.total_count - a.total_count;
     if (a.overdue_count !== b.overdue_count) return b.overdue_count - a.overdue_count;
-    if (a.max_priority_score !== b.max_priority_score) return b.max_priority_score - a.max_priority_score;
     return b.last_seen.getTime() - a.last_seen.getTime();
   });
 
-  return spots;
+  return {
+    spots: spots.slice(0, MAX_SPOTS),
+    totalSpots: spots.length,
+    activeSpots: spots.filter((s) => s.active_count > 0).length,
+    totalComplaintsInSpots: spots.reduce((sum, s) => sum + s.total_count, 0),
+  };
 }
