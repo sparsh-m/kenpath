@@ -1,24 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { record } from '@/lib/audit';
 import { db, transaction } from '@/lib/db';
 import { suggestType } from '@/lib/jev';
+import { MAX_PHOTO_BYTES, MAX_PHOTOS, type Photo, readPhotoDataUrl, removePhotoFiles, toPhoto, writePhotos } from '@/lib/photos';
 
-export const MAX_PHOTOS = 3;
-export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+export { MAX_PHOTO_BYTES, MAX_PHOTOS, toPhoto, type Photo };
 const DAILY_LIMIT = 10;
-
-const uploadDir = () => process.env.UPLOAD_DIR ?? '/data/uploads';
-
-export type Photo = { id: string; type: 'image/jpeg' | 'image/png'; data: Buffer };
-
-/** Reads an upload, judging its kind by its first bytes and not by its name. */
-export function toPhoto(data: Buffer): Photo | null {
-  if (data.length > MAX_PHOTO_BYTES) return null;
-  if (data.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return { id: randomUUID(), type: 'image/jpeg', data };
-  if (data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return { id: randomUUID(), type: 'image/png', data };
-  return null;
-}
 
 export async function wardAt(lng: number, lat: number) {
   const [row] = await db()<{ code: string }[]>`
@@ -42,10 +29,8 @@ type NewComplaint = {
 };
 
 export async function fileComplaint(c: NewComplaint) {
-  await mkdir(uploadDir(), { recursive: true });
-  const paths = c.photos.map((p) => `${uploadDir()}/${p.id}`);
+  const paths = await writePhotos(c.photos);
   try {
-    await Promise.all(c.photos.map((p, i) => writeFile(paths[i], p.data)));
     const filed = await transaction(async (sql) => {
       const officer = 'officer' in c.by ? c.by : null;
       const citizenId = 'citizenId' in c.by ? c.by.citizenId : null;
@@ -80,10 +65,10 @@ export async function fileComplaint(c: NewComplaint) {
       });
       return { id: row.id, trackingNumber: row.tracking_number };
     });
-    if (!filed) await Promise.all(paths.map((p) => rm(p, { force: true })));
+    if (!filed) await removePhotoFiles(paths);
     return filed;
   } catch (error) {
-    await Promise.all(paths.map((p) => rm(p, { force: true })));
+    await removePhotoFiles(paths);
     throw error;
   }
 }
@@ -97,9 +82,7 @@ export async function addSuggestion(complaintId: string) {
       SELECT tracking_number, description FROM complaints WHERE id = ${complaintId}`;
     const rows = await sql<{ id: string; content_type: string }[]>`
       SELECT id, content_type FROM complaint_photos WHERE complaint_id = ${complaintId} ORDER BY id`;
-    const photos = await Promise.all(
-      rows.map(async (p) => `data:${p.content_type};base64,${(await readFile(`${uploadDir()}/${p.id}`)).toString('base64')}`),
-    );
+    const photos = await Promise.all(rows.map((p) => readPhotoDataUrl(p.id, p.content_type)));
     const types = await sql<{ code: string; name: string; category: string }[]>`
       SELECT t.code, t.name, c.name AS category FROM complaint_types t JOIN categories c ON c.code = t.category ORDER BY t.code`;
 

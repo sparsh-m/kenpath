@@ -1,6 +1,6 @@
 # WardPravah
 
-A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules), staff sign-in with roles, an administrator panel with an audit log, citizen complaint filing, routing by the Complaint Officer, and a screen listing the complaint types, all in Marathi and English. Field and Ward Officers cannot work on cases yet.
+A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules), staff sign-in with roles, an administrator panel with an audit log, citizen complaint filing, routing by the Complaint Officer, field inspection by the Field Officer, per-case history, and a screen listing the complaint types, all in Marathi and English. Ward Officers cannot review cases yet.
 
 ## Run
 
@@ -52,6 +52,10 @@ At `/report`, a citizen signs in with a mobile number, adds 1 to 3 photos and an
 Sign in as `CO001`. Complaints in the officer's wards appear as cards, most urgent first. Slide through them, open one, then assign it to a Field Officer, put it on hold, or flag it for the Ward Officer. The Complaint Officer cannot close a case. Complaints from walk-ins and callers are registered at `/complaint-officer/new`.
 
 - With `OPENROUTER_API_KEY` set, Jev also suggests a severity, which orders the queue. The urgency shown on seeded complaints is invented and labelled "demo value".
+
+## Field inspection
+
+Sign in as `FO001`. Assigned cases appear in `/field-officer`, overdue first and then by urgency. Open a case to see its photos, map location, checklist and case history, save a draft or submit the inspection report with inspection photos, remarks, severity and estimated cost (working without AI), or return a wrongly routed case to the Complaint Officer.
 
 ## Audit log
 

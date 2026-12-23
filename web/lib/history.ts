@@ -1,0 +1,130 @@
+// Per-case history (X5) read through the restricted `case_history` view.
+import type { AuditAction } from '@/lib/audit';
+import { db } from '@/lib/db';
+
+export type CaseHistoryRow = {
+  id: string;
+  at: Date;
+  actor: string;
+  action: AuditAction;
+  target: string;
+  old_value: Record<string, unknown> | null;
+  new_value: Record<string, unknown> | null;
+};
+
+export type HistoryItem = {
+  id: string;
+  at: string;
+  actor: string;
+  actionLabel: string;
+  details: string[];
+};
+
+export async function getCaseHistoryRows(trackingNumbers: string[]) {
+  if (trackingNumbers.length === 0) return {} as Record<string, CaseHistoryRow[]>;
+  const rows = await db()<CaseHistoryRow[]>`
+    SELECT id, at, actor, action, target, old_value, new_value
+      FROM case_history
+     WHERE target = ANY(${trackingNumbers})
+     ORDER BY id ASC`;
+  const byTarget: Record<string, CaseHistoryRow[]> = {};
+  for (const row of rows) (byTarget[row.target] ??= []).push(row);
+  return byTarget;
+}
+
+type FormatCtx = {
+  t: (key: never, values?: Record<string, string | number>) => string;
+  typeName: (code: string) => string;
+  departmentName: (code: string) => string;
+  formatTime: (date: Date) => string;
+};
+
+function str(v: unknown): string | null {
+  return typeof v === 'string' && v.length > 0 ? v : null;
+}
+
+/** Formats raw `case_history` rows for display, highlighting whether AI suggestions were kept or changed (X5). */
+export function formatCaseHistory(rows: CaseHistoryRow[], ctx: FormatCtx): HistoryItem[] {
+  let suggestedType: string | null = null;
+  let suggestedSeverity: string | null = null;
+
+  return rows.map((r) => {
+    const n = r.new_value ?? {};
+    const o = r.old_value ?? {};
+    const details: string[] = [];
+
+    if (r.action === 'type_suggested') {
+      suggestedType = str(n.type);
+      suggestedSeverity = str(n.severity);
+      if (suggestedType) details.push(`${ctx.t('type' as never)}: ${ctx.typeName(suggestedType)}`);
+      if (suggestedSeverity) details.push(`${ctx.t('severity' as never)}: ${ctx.t(suggestedSeverity as never)}`);
+    } else if (r.action === 'case_assigned') {
+      const assignedType = str(n.type);
+      const assignedDept = str(n.department);
+      const assignedSev = str(n.severity);
+      const assignedOfficer = str(n.officer);
+      if (assignedType) {
+        const aiNote =
+          suggestedType === null
+            ? ''
+            : assignedType === suggestedType
+              ? ` (${ctx.t('aiKept' as never)})`
+              : ` (${ctx.t('aiChanged' as never, { from: ctx.typeName(suggestedType) })})`;
+        details.push(`${ctx.t('type' as never)}: ${ctx.typeName(assignedType)}${aiNote}`);
+      }
+      if (assignedDept) details.push(`${ctx.t('department' as never)}: ${ctx.departmentName(assignedDept)}`);
+      if (assignedSev) {
+        const sevNote =
+          suggestedSeverity === null
+            ? ''
+            : assignedSev === suggestedSeverity
+              ? ` (${ctx.t('aiKept' as never)})`
+              : ` (${ctx.t('aiChanged' as never, { from: ctx.t(suggestedSeverity as never) })})`;
+        details.push(`${ctx.t('severity' as never)}: ${ctx.t(assignedSev as never)}${sevNote}`);
+      }
+      if (assignedOfficer) details.push(`${ctx.t('fieldOfficer' as never)}: ${assignedOfficer}`);
+    } else if (r.action === 'inspection_submitted') {
+      const oldSev = str(o.severity);
+      const newSev = str(n.severity);
+      if (newSev) {
+        const sevText =
+          oldSev && oldSev !== newSev
+            ? `${ctx.t(oldSev as never)} → ${ctx.t(newSev as never)}`
+            : ctx.t(newSev as never);
+        details.push(`${ctx.t('severity' as never)}: ${sevText}`);
+      }
+      if (typeof n.estimated_cost === 'number') {
+        details.push(`${ctx.t('estimatedCost' as never)}: ₹${n.estimated_cost}`);
+      }
+      if (typeof n.checklist_done === 'number' && typeof n.checklist_total === 'number') {
+        details.push(`${ctx.t('checklist' as never)}: ${n.checklist_done}/${n.checklist_total}`);
+      }
+      if (typeof n.photos === 'number') {
+        details.push(`${ctx.t('inspectionPhotos' as never)}: ${n.photos}`);
+      }
+      if (n.ai_draft_edited === true) {
+        details.push(ctx.t('aiDraftEdited' as never));
+      } else if (n.ai_draft_edited === false) {
+        details.push(ctx.t('aiDraftKept' as never));
+      }
+    } else if (r.action === 'case_returned') {
+      const reason = str(n.reason);
+      if (reason) details.push(`${ctx.t('returnReason' as never)}: ${reason}`);
+    } else if (r.action === 'case_held') {
+      const reason = str(n.reason);
+      if (reason) details.push(`${ctx.t('holdReason' as never)}: ${reason}`);
+    } else if (r.action === 'case_flagged') {
+      const reason = str(n.reason);
+      const note = str(n.note);
+      if (reason) details.push(`${ctx.t(reason as never)}${note ? ` · ${note}` : ''}`);
+    }
+
+    return {
+      id: r.id,
+      at: ctx.formatTime(r.at),
+      actor: r.actor,
+      actionLabel: ctx.t(r.action as never),
+      details,
+    };
+  });
+}

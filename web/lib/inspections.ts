@@ -1,0 +1,349 @@
+// What the Field Officer sees and does. Every query is limited to cases assigned to the officer in their wards.
+import { record } from '@/lib/audit';
+import { SEVERITIES } from '@/lib/cases';
+import { db, transaction } from '@/lib/db';
+import { MAX_PHOTOS, type Photo, removePhotoFiles, writePhotos } from '@/lib/photos';
+
+export const FIELD_TABS = {
+  pending: ['assigned'],
+  submitted: ['inspected'],
+} as const;
+export type FieldTab = keyof typeof FIELD_TABS;
+
+export type ChecklistEntry = { item: string; checked: boolean; note?: string };
+
+export type FieldCaseSummary = {
+  id: string;
+  tracking_number: string;
+  status: string;
+  description: string | null;
+  ward: string;
+  type: string;
+  department: string;
+  severity: (typeof SEVERITIES)[number];
+  urgency: number | null;
+  urgency_model: string | null;
+  created_at: Date;
+  assigned_at: Date | null;
+  deadline_at: Date | null;
+  overdue: boolean;
+  has_draft: boolean;
+  submitted_at: Date | null;
+  photos: string[];
+};
+
+export type InspectionRecord = {
+  id: string;
+  checklist_results: ChecklistEntry[];
+  remarks: string | null;
+  severity: (typeof SEVERITIES)[number];
+  estimated_cost: string | null;
+  supplier_ref: string | null;
+  ai_gaps: unknown;
+  ai_draft: string | null;
+  ai_model: string | null;
+  report: string | null;
+  submitted_at: Date | null;
+  updated_at: Date;
+};
+
+export type FieldCaseDetail = FieldCaseSummary & {
+  source: 'online' | 'walk_in' | 'phone';
+  lng: number;
+  lat: number;
+  accuracy_m: number | null;
+  phone: string | null;
+  caller_name: string | null;
+  checklist: string[];
+  inspection: InspectionRecord | null;
+  inspection_photos: string[];
+};
+
+/** Assigned cases ordered overdue first, then highest urgency, then earliest deadline (F1, X4). */
+export async function listFieldCases(officerId: string, wards: string[], tab: FieldTab) {
+  const rows = await db()<FieldCaseSummary[]>`
+    SELECT c.id, c.tracking_number, c.status, c.description, c.ward::text AS ward,
+           c.type::text AS type, c.department::text AS department, c.severity::text AS severity,
+           c.urgency, c.urgency_model, c.created_at, c.assigned_at, c.deadline_at,
+           (c.deadline_at IS NOT NULL AND c.deadline_at < now()) AS overdue,
+           (draft.id IS NOT NULL) AS has_draft,
+           sub.submitted_at,
+           ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
+      FROM complaints c
+      LEFT JOIN inspections draft ON draft.complaint_id = c.id AND draft.officer_id = ${officerId} AND draft.submitted_at IS NULL
+      LEFT JOIN LATERAL (
+        SELECT submitted_at FROM inspections
+         WHERE complaint_id = c.id AND officer_id = ${officerId} AND submitted_at IS NOT NULL
+         ORDER BY submitted_at DESC LIMIT 1
+      ) sub ON true
+     WHERE c.officer_id = ${officerId} AND c.ward::text = ANY(${wards}) AND c.status::text = ANY(${[...FIELD_TABS[tab]]})
+     ORDER BY (c.deadline_at IS NOT NULL AND c.deadline_at < now()) DESC,
+              CASE WHEN c.status = 'inspected' THEN sub.submitted_at END DESC NULLS LAST,
+              c.urgency DESC NULLS LAST,
+              c.deadline_at ASC NULLS LAST,
+              c.assigned_at ASC NULLS LAST,
+              c.created_at ASC
+     LIMIT 50`;
+  return [...rows];
+}
+
+export async function countFieldCases(officerId: string, wards: string[]) {
+  const rows = await db()<{ status: string; n: number }[]>`
+    SELECT status::text AS status, count(*)::int AS n
+      FROM complaints
+     WHERE officer_id = ${officerId} AND ward::text = ANY(${wards}) AND status IN ('assigned', 'inspected')
+     GROUP BY 1`;
+  const of = new Map(rows.map((r) => [r.status, r.n]));
+  return Object.fromEntries(
+    Object.entries(FIELD_TABS).map(([tab, statuses]) => [tab, statuses.reduce((sum, s) => sum + (of.get(s) ?? 0), 0)]),
+  ) as Record<FieldTab, number>;
+}
+
+export async function getFieldCase(officerId: string, wards: string[], caseId: string): Promise<FieldCaseDetail | null> {
+  if (!/^\d+$/.test(caseId)) return null;
+  const sql = db();
+  const [c] = await sql<Omit<FieldCaseDetail, 'inspection' | 'inspection_photos' | 'has_draft' | 'submitted_at'>[]>`
+    SELECT c.id, c.tracking_number, c.status, c.source, c.description, c.ward::text AS ward,
+           c.type::text AS type, c.department::text AS department, c.severity::text AS severity,
+           c.urgency, c.urgency_model, ST_X(c.location) AS lng, ST_Y(c.location) AS lat, c.accuracy_m,
+           c.created_at, c.assigned_at, c.deadline_at,
+           (c.deadline_at IS NOT NULL AND c.deadline_at < now()) AS overdue,
+           coalesce(c.caller_phone, u.whatsapp_number) AS phone, c.caller_name,
+           coalesce(c.checklist, '{}') AS checklist,
+           ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
+      FROM complaints c
+      LEFT JOIN users u ON u.id = c.citizen_id
+     WHERE c.id = ${caseId} AND c.officer_id = ${officerId} AND c.ward::text = ANY(${wards})
+       AND c.status IN ('assigned', 'inspected')`;
+  if (!c) return null;
+
+  const [inspection] = await sql<InspectionRecord[]>`
+    SELECT id, checklist_results, remarks, severity::text AS severity, estimated_cost::text AS estimated_cost,
+           supplier_ref, ai_gaps, ai_draft, ai_model, report, submitted_at, updated_at
+      FROM inspections
+     WHERE complaint_id = ${caseId} AND officer_id = ${officerId}
+       AND ((${c.status} = 'assigned' AND submitted_at IS NULL) OR (${c.status} = 'inspected' AND submitted_at IS NOT NULL))
+     ORDER BY submitted_at DESC NULLS FIRST, id DESC
+     LIMIT 1`;
+
+  const inspectionPhotos = inspection
+    ? (
+        await sql<{ id: string }[]>`
+          SELECT id::text AS id FROM complaint_photos
+           WHERE inspection_id = ${inspection.id} AND kind = 'inspection'
+           ORDER BY created_at, id`
+      ).map((p) => p.id)
+    : [];
+
+  return {
+    ...c,
+    has_draft: Boolean(inspection && !inspection.submitted_at),
+    submitted_at: inspection?.submitted_at ?? null,
+    inspection: inspection ?? null,
+    inspection_photos: inspectionPhotos,
+  };
+}
+
+type Actor = { id: string; staffId: string; wards: { code: string }[] };
+type LockedCase = {
+  id: string;
+  tracking_number: string;
+  status: string;
+  department: string | null;
+  severity: string | null;
+  checklist: string[] | null;
+};
+
+function onAssignedCase<T>(
+  actor: Actor,
+  caseId: string,
+  work: (sql: Parameters<Parameters<typeof transaction>[0]>[0], c: LockedCase) => Promise<T>,
+  fallback: T,
+) {
+  if (!/^\d+$/.test(caseId)) return Promise.resolve(fallback);
+  return transaction(async (sql) => {
+    const [c] = await sql<LockedCase[]>`
+      SELECT id, tracking_number, status, department::text AS department, severity::text AS severity, checklist
+        FROM complaints
+       WHERE id = ${caseId} AND officer_id = ${actor.id} AND ward::text = ANY(${actor.wards.map((w) => w.code)})
+       FOR UPDATE`;
+    return c && c.status === 'assigned' ? work(sql, c) : fallback;
+  });
+}
+
+export type InspectionInput = {
+  checks: boolean[];
+  notes: string[];
+  remarks: string;
+  severity: string;
+  estimatedCost: number | null;
+  supplierRef: string | null;
+  report: string;
+};
+
+export type InspectionError = 'caseInvalid' | 'needInspectionPhoto' | 'needReport' | 'tooManyPhotos' | 'invalidCost';
+export type InspectionResult = { ok: true; trackingNumber: string } | { ok: false; error: InspectionError };
+
+/** Saves a draft inspection (`submit: false`) or finalizes and submits it (`submit: true`). */
+export async function saveOrSubmitInspection(params: {
+  actor: Actor;
+  caseId: string;
+  input: InspectionInput;
+  photos: Photo[];
+  submit: boolean;
+  address: string;
+}): Promise<InspectionResult> {
+  const { actor, caseId, input, photos, submit, address } = params;
+  if (!(SEVERITIES as readonly string[]).includes(input.severity)) return { ok: false, error: 'caseInvalid' };
+  if (input.estimatedCost !== null && (!Number.isFinite(input.estimatedCost) || input.estimatedCost < 0 || input.estimatedCost > 9999999999.99)) {
+    return { ok: false, error: 'invalidCost' };
+  }
+  if (submit && input.estimatedCost === null) return { ok: false, error: 'invalidCost' };
+  if (submit && !input.report.trim()) return { ok: false, error: 'needReport' };
+
+  const paths = await writePhotos(photos);
+  try {
+    const result = await onAssignedCase<InspectionResult>(
+      actor,
+      caseId,
+      async (sql, c) => {
+        const [draft] = await sql<{ id: string; ai_draft: string | null }[]>`
+          SELECT id, ai_draft FROM inspections
+           WHERE complaint_id = ${caseId} AND officer_id = ${actor.id} AND submitted_at IS NULL
+           FOR UPDATE`;
+        const [{ existing }] = draft
+          ? await sql<{ existing: number }[]>`
+              SELECT count(*)::int AS existing FROM complaint_photos
+               WHERE inspection_id = ${draft.id} AND kind = 'inspection'`
+          : [{ existing: 0 }];
+
+        const totalPhotos = existing + photos.length;
+        if (totalPhotos > MAX_PHOTOS) return { ok: false, error: 'tooManyPhotos' };
+        if (submit && totalPhotos < 1) return { ok: false, error: 'needInspectionPhoto' };
+
+        const checklist = c.checklist ?? [];
+        const checklistResults: ChecklistEntry[] = checklist.map((item, i) => {
+          const note = (input.notes[i] ?? '').trim().slice(0, 300);
+          return { item, checked: Boolean(input.checks[i]), ...(note && { note }) };
+        });
+        const remarks = input.remarks.trim().slice(0, 2000) || null;
+        const report = input.report.trim().slice(0, 4000) || null;
+        const supplierRef = input.supplierRef?.trim().slice(0, 100) || null;
+
+        let inspectionId: string;
+        if (draft) {
+          await sql`
+            UPDATE inspections
+               SET checklist_results = ${sql.json(checklistResults)}, remarks = ${remarks},
+                   severity = ${input.severity}::severity, estimated_cost = ${input.estimatedCost},
+                   supplier_ref = ${supplierRef}, report = ${report}, updated_at = now(),
+                   submitted_at = ${submit ? sql`now()` : null}
+             WHERE id = ${draft.id}`;
+          inspectionId = draft.id;
+        } else {
+          const [inserted] = await sql<{ id: string }[]>`
+            INSERT INTO inspections (complaint_id, officer_id, checklist_results, remarks, severity,
+                                     estimated_cost, supplier_ref, report, submitted_at)
+            VALUES (${caseId}, ${actor.id}, ${sql.json(checklistResults)}, ${remarks},
+                    ${input.severity}::severity, ${input.estimatedCost}, ${supplierRef}, ${report},
+                    ${submit ? sql`now()` : null})
+            RETURNING id`;
+          inspectionId = inserted.id;
+        }
+
+        for (const p of photos) {
+          await sql`
+            INSERT INTO complaint_photos (id, complaint_id, content_type, bytes, sha256, kind, inspection_id, uploaded_by)
+            VALUES (${p.id}, ${caseId}, ${p.type}, ${p.data.length}, ${p.sha256}, 'inspection', ${inspectionId}, ${actor.id})`;
+        }
+
+        if (submit) {
+          await sql`
+            UPDATE complaints SET status = 'inspected', severity = ${input.severity}::severity
+             WHERE id = ${caseId}`;
+          const done = checklistResults.filter((x) => x.checked).length;
+          await record(sql, {
+            actor,
+            action: 'inspection_submitted',
+            target: c.tracking_number,
+            old: { severity: c.severity },
+            new: {
+              severity: input.severity,
+              estimated_cost: input.estimatedCost,
+              photos: totalPhotos,
+              checklist_done: done,
+              checklist_total: checklistResults.length,
+              ...(draft?.ai_draft !== null && draft?.ai_draft !== undefined && { ai_draft_edited: report !== draft.ai_draft }),
+            },
+            address,
+          });
+        }
+
+        return { ok: true, trackingNumber: c.tracking_number };
+      },
+      { ok: false, error: 'caseInvalid' },
+    );
+
+    if (!result.ok) await removePhotoFiles(paths);
+    return result;
+  } catch (error) {
+    await removePhotoFiles(paths);
+    throw error;
+  }
+}
+
+/** Deletes an unsubmitted draft inspection photo owned by `actor` (also guarded by DB trigger). */
+export async function deleteDraftPhoto(actor: Actor, caseId: string, photoId: string) {
+  if (!/^[0-9a-f-]{36}$/.test(photoId)) return false;
+  const deleted = await onAssignedCase(
+    actor,
+    caseId,
+    async (sql) => {
+      const [row] = await sql<{ id: string }[]>`
+        DELETE FROM complaint_photos p USING inspections i
+         WHERE p.id = ${photoId} AND p.complaint_id = ${caseId} AND p.inspection_id = i.id
+           AND p.kind = 'inspection' AND p.uploaded_by = ${actor.id}
+           AND i.officer_id = ${actor.id} AND i.submitted_at IS NULL
+         RETURNING p.id::text AS id`;
+      return Boolean(row);
+    },
+    false,
+  );
+  if (deleted) await removePhotoFiles([photoId], true);
+  return deleted;
+}
+
+/** Returns a wrongly routed case back to the Complaint Officer queue (F4). */
+export async function returnCase(actor: Actor, caseId: string, reason: string, address: string) {
+  const clean = reason.trim().slice(0, 500);
+  if (!clean) return { ok: false as const, error: 'reasonNeeded' as const };
+
+  const res = await onAssignedCase<{ ok: true; trackingNumber: string; removedPhotos: string[] } | { ok: false; error: 'caseInvalid' }>(
+    actor,
+    caseId,
+    async (sql, c) => {
+      // Clean up any unsubmitted draft inspection photos before releasing the case.
+      const removed = await sql<{ id: string }[]>`
+        DELETE FROM complaint_photos p USING inspections i
+         WHERE p.complaint_id = ${caseId} AND p.inspection_id = i.id
+           AND p.kind = 'inspection' AND i.officer_id = ${actor.id} AND i.submitted_at IS NULL
+         RETURNING p.id::text AS id`;
+      await sql`
+        UPDATE complaints SET status = 'returned', officer_id = NULL, assigned_at = NULL, return_reason = ${clean}
+         WHERE id = ${caseId}`;
+      await record(sql, {
+        actor,
+        action: 'case_returned',
+        target: c.tracking_number,
+        old: { officer: actor.staffId, department: c.department },
+        new: { reason: clean },
+        address,
+      });
+      return { ok: true, trackingNumber: c.tracking_number, removedPhotos: removed.map((r) => r.id) };
+    },
+    { ok: false, error: 'caseInvalid' },
+  );
+
+  if (res.ok && res.removedPhotos.length > 0) await removePhotoFiles(res.removedPhotos, true);
+  return res;
+}

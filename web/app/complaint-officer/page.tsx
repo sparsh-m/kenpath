@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { requireRole } from '@/lib/auth/staff';
 import { countCases, FLAG_REASONS, listCases, officersFor, SEVERITIES, TABS, type CaseRow, type Tab } from '@/lib/cases';
 import { db } from '@/lib/db';
+import { formatCaseHistory, getCaseHistoryRows } from '@/lib/history';
 import { getI18n } from '@/lib/i18n';
 import { button } from '../ui';
 import { Deck, type Card } from './deck';
@@ -15,16 +16,21 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
   const tab: Tab = params.tab && Object.hasOwn(TABS, params.tab) ? (params.tab as Tab) : 'queue';
   const wards = staff.wards.map((w) => w.code);
   const sql = db();
-  const [rows, counts, types, departments, wardRows] = await Promise.all([
+  const [rows, counts, types, allDepartments, wardRows] = await Promise.all([
     listCases(wards, tab),
     countCases(wards),
     sql<{ code: string; name: string; department: string }[]>`SELECT code, name, department FROM complaint_types ORDER BY code`,
-    sql<{ code: string; name: string }[]>`SELECT code, name FROM departments WHERE NOT outside_agency ORDER BY code`,
+    sql<{ code: string; name: string; outside_agency: boolean }[]>`SELECT code, name, outside_agency FROM departments ORDER BY code`,
     sql<{ code: string; name: string }[]>`SELECT code, name FROM wards`,
   ]);
-  const officers = tab === 'queue' && rows.length ? await officersFor(rows.map((r) => r.id)) : {};
+  const departments = allDepartments.filter((d) => !d.outside_agency);
+  const [officers, historyByTarget] = await Promise.all([
+    tab === 'queue' && rows.length ? officersFor(rows.map((r) => r.id)) : Promise.resolve({} as Awaited<ReturnType<typeof officersFor>>),
+    rows.length ? getCaseHistoryRows(rows.map((r) => r.tracking_number)) : Promise.resolve({} as Awaited<ReturnType<typeof getCaseHistoryRows>>),
+  ]);
 
   const typeName = new Map(types.map((x) => [x.code, name('complaint_types', x.code, x.name)]));
+  const deptName = new Map(allDepartments.map((d) => [d.code, name('departments', d.code, d.name)]));
   const wardName = new Map(wardRows.map((w) => [w.code, name('wards', w.code, w.name)]));
   const departmentOfType = Object.fromEntries(types.map((x) => [x.code, x.department]));
   // Digits stay 0-9 in Marathi as well.
@@ -50,7 +56,7 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
     description: r.description,
     contact: r.phone || r.caller_name ? [r.caller_name, r.phone].filter(Boolean).join(' · ') : null,
     facts: [
-      r.status === 'returned' && t('returnedCase'),
+      r.status === 'returned' && (r.return_reason ? `${t('returnedCase')}: ${r.return_reason}` : t('returnedCase')),
       r.accuracy_m !== null && t('accuracy', { n: r.accuracy_m }),
       r.severity && `${t('severity')}: ${t(r.severity as 'low')}`,
       r.officer && `${t('fieldOfficer')}: ${r.officer}`,
@@ -58,6 +64,12 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
       r.hold_reason && r.status === 'on_hold' && `${t('holdReason')}: ${r.hold_reason}`,
       r.flag_reason && `${t('flagReason')}: ${t(r.flag_reason)} · ${r.flag_note}`,
     ].filter((f): f is string => Boolean(f)),
+    history: formatCaseHistory(historyByTarget[r.tracking_number] ?? [], {
+      t: t as never,
+      typeName: (code) => typeName.get(code) ?? code,
+      departmentName: (code) => deptName.get(code) ?? code,
+      formatTime: (d) => time.format(d),
+    }),
     form:
       tab === 'queue'
         ? {
@@ -78,7 +90,7 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
   const options = <K extends Parameters<typeof t>[0]>(keys: readonly K[]) => keys.map((k) => ({ value: k, label: t(k) }));
   const labelKeys = ['previous', 'next', 'details', 'photo', 'noPhoto', 'mapFailed', 'type', 'chooseType', 'department', 'severity',
     'fieldOfficer', 'noOfficer', 'assign', 'holdCase', 'holdReason', 'resume', 'flagCase', 'flagReason', 'flagNote', 'caseInvalid',
-    'reasonNeeded'] as const;
+    'reasonNeeded', 'caseHistory'] as const;
 
   return (
     <>

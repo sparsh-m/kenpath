@@ -36,6 +36,7 @@ export type CaseRow = {
   officer: string | null;
   deadline_at: Date | null;
   hold_reason: string | null;
+  return_reason: string | null;
   flag_reason: (typeof FLAG_REASONS)[number] | null;
   flag_note: string | null;
   photos: string[];
@@ -49,8 +50,8 @@ export async function listCases(wards: string[], tab: Tab) {
            coalesce(c.caller_phone, u.whatsapp_number) AS phone, c.caller_name,
            c.suggestion, c.suggested_type, c.suggested_severity, c.urgency, c.urgency_model,
            c.type, c.severity, o.staff_id || ' · ' || o.name AS officer, c.deadline_at,
-           c.hold_reason, c.flag_reason, c.flag_note,
-           ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id ORDER BY id) AS photos
+           c.hold_reason, c.return_reason, c.flag_reason, c.flag_note,
+           ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
       FROM complaints c
       LEFT JOIN users u ON u.id = c.citizen_id
       LEFT JOIN users o ON o.id = c.officer_id
@@ -83,7 +84,7 @@ export async function officersFor(caseIds: string[]) {
       FROM complaints c
       JOIN user_wards w ON w.ward = c.ward
       JOIN users u ON u.id = w.user_id AND u.role = 'field_officer' AND u.active
-      LEFT JOIN complaints o ON o.officer_id = u.id AND o.status IN ('assigned','returned') AND o.id <> c.id
+      LEFT JOIN complaints o ON o.officer_id = u.id AND o.status IN ('assigned','inspected') AND o.id <> c.id
      WHERE c.id = ANY(${caseIds}::bigint[])
      GROUP BY c.id, u.id
      ORDER BY open, metres NULLS LAST, u.staff_id`;
@@ -124,7 +125,8 @@ export function assignCase(actor: Actor, caseId: string, a: Assignment, address:
     await sql`UPDATE complaints SET status = 'assigned', type = ${a.type}::complaint_type_code,
                 department = ${a.department}::department_code, severity = ${a.severity}::severity,
                 officer_id = ${a.officerId}, assigned_at = now(), checklist = ${type.checklist},
-                deadline_at = created_at + make_interval(hours => ${type.deadline_hours}), hold_reason = NULL
+                deadline_at = created_at + make_interval(hours => ${type.deadline_hours}), hold_reason = NULL,
+                return_reason = NULL
               WHERE id = ${caseId}`;
     await record(sql, {
       actor, action: 'case_assigned', target: c.tracking_number, address,

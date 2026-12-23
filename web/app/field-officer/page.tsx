@@ -1,5 +1,136 @@
-import { RoleHome } from '../role-home';
+import Link from 'next/link';
+import { requireRole } from '@/lib/auth/staff';
+import { db } from '@/lib/db';
+import { getI18n } from '@/lib/i18n';
+import { countFieldCases, FIELD_TABS, listFieldCases, type FieldTab } from '@/lib/inspections';
+import { button } from '../ui';
 
-export default function Page() {
-  return <RoleHome role="field_officer" />;
+const TAB_LABELS = { pending: 'tabPendingInspection', submitted: 'tabSubmittedInspection' } as const;
+const URGENCY_STYLE = { high: 'bg-red-100 text-red-800', medium: 'bg-amber-100 text-amber-800', low: 'bg-slate-100 text-slate-700' };
+
+export default async function FieldOfficer({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string; submitted?: string; returned?: string }>;
+}) {
+  const staff = await requireRole('field_officer');
+  const { t, name, lang } = await getI18n();
+  const params = await searchParams;
+  const tab: FieldTab = params.tab && Object.hasOwn(FIELD_TABS, params.tab) ? (params.tab as FieldTab) : 'pending';
+  const wards = staff.wards.map((w) => w.code);
+  const sql = db();
+  const [rows, counts, types, wardRows] = await Promise.all([
+    listFieldCases(staff.id, wards, tab),
+    countFieldCases(staff.id, wards),
+    sql<{ code: string; name: string }[]>`SELECT code, name FROM complaint_types`,
+    sql<{ code: string; name: string }[]>`SELECT code, name FROM wards`,
+  ]);
+
+  const typeName = new Map(types.map((x) => [x.code, name('complaint_types', x.code, x.name)]));
+  const wardName = new Map(wardRows.map((w) => [w.code, name('wards', w.code, w.name)]));
+  const time = new Intl.DateTimeFormat(lang === 'mr' ? 'mr-IN-u-nu-latn' : 'en-GB', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Asia/Kolkata',
+  });
+
+  const urgencyBadge = (u: number | null, model: string | null) => {
+    if (u === null) return { level: null as 'low' | 'medium' | 'high' | null, label: t('notRated') };
+    const level: 'low' | 'medium' | 'high' = u >= 0.67 ? 'high' : u >= 0.34 ? 'medium' : 'low';
+    return { level, label: `${t('urgency')}: ${t(level)}${model === 'demo' ? ` (${t('demoValue')})` : ''}` };
+  };
+
+  return (
+    <>
+      <h1 className="text-2xl font-bold">{t('field_officer')}</h1>
+      <p className="text-sm text-slate-600">
+        {t('yourWards')}: {staff.wards.map((w) => wardName.get(w.code) ?? w.name).join(', ')}
+      </p>
+
+      {params.submitted && /^WP-\d{4}-\d+$/.test(params.submitted) && (
+        <p role="status" className="mt-2 rounded-md border border-green-300 bg-green-50 px-3 py-2">
+          {t('inspectionSubmittedBanner')} <strong>{params.submitted}</strong>
+        </p>
+      )}
+      {params.returned && /^WP-\d{4}-\d+$/.test(params.returned) && (
+        <p role="status" className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2">
+          {t('caseReturnedBanner')} <strong>{params.returned}</strong>
+        </p>
+      )}
+
+      <nav className="mt-3 flex flex-wrap gap-2">
+        {(Object.keys(FIELD_TABS) as FieldTab[]).map((k) => (
+          <Link
+            key={k}
+            href={`/field-officer?tab=${k}`}
+            prefetch={false}
+            aria-current={k === tab ? 'page' : undefined}
+            className="rounded-full border border-slate-300 bg-white px-4 py-2 aria-[current=page]:border-slate-900 aria-[current=page]:bg-slate-900 aria-[current=page]:text-white"
+          >
+            {t(TAB_LABELS[k])} ({counts[k]})
+          </Link>
+        ))}
+      </nav>
+
+      {rows.length === 0 ? (
+        <p className="mt-6 text-slate-600">{t('noCases')}</p>
+      ) : (
+        <ol className="mt-4 space-y-3">
+          {rows.map((r) => {
+            const u = urgencyBadge(r.urgency, r.urgency_model);
+            return (
+              <li key={r.id}>
+                <article id={r.tracking_number} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                  <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start">
+                    {r.photos.length > 0 ? (
+                      // eslint-disable-next-line @next/next/no-img-element -- private file served after ward & assignment check
+                      <img
+                        src={`/photos/${r.photos[0]}`}
+                        alt={t('photo')}
+                        loading="lazy"
+                        className="h-28 w-full shrink-0 rounded-md bg-slate-100 object-cover sm:w-28"
+                      />
+                    ) : (
+                      <p className="flex h-28 w-full shrink-0 items-center justify-center rounded-md bg-slate-100 text-xs text-slate-500 sm:w-28">
+                        {t('noPhoto')}
+                      </p>
+                    )}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        {r.overdue && (
+                          <span className="rounded-full bg-red-600 px-2.5 py-0.5 font-semibold text-white">{t('overdue')}</span>
+                        )}
+                        <span className={`rounded-full px-2.5 py-0.5 ${URGENCY_STYLE[u.level ?? 'low']}`}>{u.label}</span>
+                        {r.has_draft && tab === 'pending' && (
+                          <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-blue-800">{t('draftSaved')}</span>
+                        )}
+                      </div>
+                      <h2 className="text-lg font-bold">{typeName.get(r.type) ?? r.type}</h2>
+                      <p className="text-sm text-slate-600">
+                        {r.tracking_number} · {wardName.get(r.ward) ?? r.ward} · {t('severity')}: {t(r.severity)}
+                      </p>
+                      {r.deadline_at && (
+                        <p className={`text-sm ${r.overdue ? 'font-semibold text-red-700' : 'text-slate-600'}`}>
+                          {t('deadline')}: {time.format(r.deadline_at)}
+                        </p>
+                      )}
+                      {r.submitted_at && (
+                        <p className="text-sm text-slate-600">
+                          {t('submittedAt')}: {time.format(r.submitted_at)}
+                        </p>
+                      )}
+                      {r.description && <p className="line-clamp-2 text-sm">{r.description}</p>}
+                    </div>
+                    <Link href={`/field-officer/${r.id}`} prefetch={false} className={`${button} flex shrink-0 items-center justify-center`}>
+                      {tab === 'pending' ? t('inspectCase') : t('viewCase')}
+                    </Link>
+                  </div>
+                </article>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </>
+  );
 }

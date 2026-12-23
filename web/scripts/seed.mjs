@@ -112,6 +112,14 @@ try {
          AND c.id IN (SELECT id FROM complaints WHERE urgency_model = 'demo' AND ward = 'K/W' AND status = 'filed'
                        AND description LIKE 'रस्त्यावर%' ORDER BY id LIMIT 1)`;
     await sql`
+      UPDATE complaints c SET status = 'assigned', type = 'pothole', department = 'roads_traffic', severity = 'low',
+             officer_id = u.id, assigned_at = now() - interval '50 hours', checklist = cat.checklist,
+             deadline_at = now() - interval '2 hours'
+        FROM users u, complaint_types t JOIN categories cat ON cat.code = t.category
+       WHERE u.staff_id = 'FO001' AND t.code = 'pothole'
+         AND c.id IN (SELECT id FROM complaints WHERE urgency_model = 'demo' AND ward = 'K/W' AND status = 'filed'
+                       AND description IS NULL ORDER BY id LIMIT 1)`;
+    await sql`
       UPDATE complaints SET status = 'on_hold', hold_reason = 'Exact spot not clear; ring the citizen.'
        WHERE id IN (SELECT id FROM complaints WHERE urgency_model = 'demo' AND ward = 'K/W' AND status = 'filed' ORDER BY id LIMIT 1)`;
     await sql`

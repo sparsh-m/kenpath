@@ -14,4 +14,5 @@ docker compose exec -T web node scripts/seed.mjs   # a second run must change no
 docker compose exec -T db psql -U postgres -d wardpravah -f - < db/tests/data_model.sql
 python3 tests/filing.py
 python3 tests/routing.py
+python3 tests/inspection.py
 python3 tests/sign_in.py

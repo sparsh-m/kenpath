@@ -1,6 +1,8 @@
 'use client';
 
 import { useActionState, useRef, useState } from 'react';
+import type { HistoryItem } from '@/lib/history';
+import { CaseHistory } from '../case-history';
 import { button, errorBox, field, plainButton } from '../ui';
 import { assign, flag, hold, resume, type CaseState } from './actions';
 import { PointMap } from './point-map';
@@ -21,6 +23,7 @@ export type Card = {
   description: string | null;
   contact: string | null;
   facts: string[];
+  history: HistoryItem[];
   form: null | {
     type: string;
     severity: string;
@@ -34,7 +37,7 @@ export type Card = {
 export type DeckLabels = Record<
   | 'previous' | 'next' | 'details' | 'photo' | 'noPhoto' | 'mapFailed' | 'type' | 'chooseType' | 'department' | 'severity'
   | 'fieldOfficer' | 'noOfficer' | 'assign' | 'holdCase' | 'holdReason' | 'resume' | 'flagCase' | 'flagReason' | 'flagNote'
-  | 'caseInvalid' | 'reasonNeeded',
+  | 'caseInvalid' | 'reasonNeeded' | 'caseHistory',
   string
 >;
 
@@ -115,6 +118,7 @@ function CaseCard({ card, labels, lists }: { card: Card; labels: DeckLabels; lis
           {card.canResume && <ResumeForm id={card.id} labels={labels} />}
           {card.form && <HoldForm id={card.id} labels={labels} />}
           {card.canFlag && <FlagForm id={card.id} labels={labels} reasons={lists.reasons} />}
+          <CaseHistory items={card.history} heading={labels.caseHistory} />
         </div>
       </details>
     </article>
