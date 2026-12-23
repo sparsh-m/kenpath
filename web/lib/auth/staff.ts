@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { cache } from 'react';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
@@ -35,7 +36,7 @@ export const getStaff = cache(async (): Promise<Staff | null> => {
     SELECT u.id, u.staff_id AS "staffId", u.name, u.role, u.must_change_password AS "mustChangePassword"
       FROM users u JOIN sessions s ON s.user_id = u.id
      WHERE u.id = ${token.userId} AND s.id = ${token.sessionId}
-       AND u.active AND u.role <> 'citizen' AND s.revoked_at IS NULL AND s.expires_at > now()`;
+       AND u.active AND NOT u.reset_required AND u.role <> 'citizen' AND s.revoked_at IS NULL AND s.expires_at > now()`;
   if (!row) return null;
   const wards = await sql<Staff['wards']>`
     SELECT w.code, w.name FROM user_wards uw JOIN wards w ON w.code = uw.ward
@@ -55,7 +56,17 @@ export async function requireRole(role: Role) {
   return staff;
 }
 
+function validIp(raw: string | undefined): string | null {
+  const candidate = raw?.trim();
+  if (!candidate || candidate.length > 45) return null;
+  return isIP(candidate) !== 0 ? candidate : null;
+}
+
 export async function clientAddress() {
-  // The last entry is the one added by the nearest server.
-  return (await headers()).get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
+  if (process.env.TRUST_PROXY !== 'true') return 'unknown';
+  const h = await headers();
+  // The last entry is the one added by the nearest trusted proxy.
+  const forwarded = validIp(h.get('x-forwarded-for')?.split(',').at(-1));
+  if (forwarded) return forwarded;
+  return validIp(h.get('x-real-ip') ?? undefined) ?? 'unknown';
 }

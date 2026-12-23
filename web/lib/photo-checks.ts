@@ -196,8 +196,10 @@ function scanTextForMarkers(
   meta: ExifMeta,
   textBlobs: string[],
   setC2pa: () => void,
-) {
-  const sample = text.slice(0, MAX_TEXT_SCAN_BYTES);
+  maxBytes: number,
+): number {
+  if (maxBytes <= 0) return 0;
+  const sample = text.slice(0, maxBytes);
   textBlobs.push(sample);
 
   const creatorMatch =
@@ -224,12 +226,14 @@ function scanTextForMarkers(
   if (/\bc2pa\b|urn:c2pa|c2pa\.manifest/i.test(sample)) {
     setC2pa();
   }
+  return Math.max(0, maxBytes - Buffer.byteLength(sample, 'utf8'));
 }
 
 function inspectJpeg(buf: Buffer): { exifMeta: ExifMeta | null; c2paPresent: boolean; textBlobs: string[] } {
   const meta: ExifMeta = { format: 'jpeg', markersFound: [] };
   const textBlobs: string[] = [];
   let c2paPresent = false;
+  let remainingTextBudget = MAX_TEXT_SCAN_BYTES;
   let pos = 2; // skip FF D8
 
   for (let seg = 0; seg < MAX_JPEG_SEGMENTS && pos + 2 <= buf.length; seg++) {
@@ -258,17 +262,26 @@ function inspectJpeg(buf: Buffer): { exifMeta: ExifMeta | null; c2paPresent: boo
         if (parsed.gps) meta.gps = parsed.gps;
       } else if (payload.subarray(0, 29).toString('ascii') === 'http://ns.adobe.com/xap/1.0/\0') {
         meta.markersFound.push('XMP');
-        scanTextForMarkers(payload.subarray(29).toString('utf8'), meta, textBlobs, () => {
-          c2paPresent = true;
-        });
+        remainingTextBudget = scanTextForMarkers(
+          payload.subarray(29).toString('utf8'),
+          meta,
+          textBlobs,
+          () => {
+            c2paPresent = true;
+          },
+          remainingTextBudget,
+        );
       }
     } else if (marker === 0xeb) {
       // APP11 (JUMBF / C2PA)
-      const str = payload.subarray(0, Math.min(payload.length, MAX_TEXT_SCAN_BYTES)).toString('utf8');
+      const str = payload.subarray(0, Math.min(payload.length, Math.max(0, remainingTextBudget))).toString('utf8');
       if (/jumb|c2pa/i.test(str)) {
         meta.markersFound.push('C2PA_JUMBF');
         c2paPresent = true;
-        textBlobs.push(str);
+        if (remainingTextBudget > 0) {
+          textBlobs.push(str);
+          remainingTextBudget = Math.max(0, remainingTextBudget - Buffer.byteLength(str, 'utf8'));
+        }
       }
     } else if (marker === 0xed) {
       // APP13 (Photoshop IRB)
@@ -279,9 +292,15 @@ function inspectJpeg(buf: Buffer): { exifMeta: ExifMeta | null; c2paPresent: boo
     } else if (marker === 0xfe) {
       // COM comment
       meta.markersFound.push('COM');
-      scanTextForMarkers(payload.toString('utf8'), meta, textBlobs, () => {
-        c2paPresent = true;
-      });
+      remainingTextBudget = scanTextForMarkers(
+        payload.toString('utf8'),
+        meta,
+        textBlobs,
+        () => {
+          c2paPresent = true;
+        },
+        remainingTextBudget,
+      );
     }
   }
 
@@ -296,6 +315,7 @@ function inspectPng(buf: Buffer): { exifMeta: ExifMeta | null; c2paPresent: bool
   const meta: ExifMeta = { format: 'png', markersFound: [] };
   const textBlobs: string[] = [];
   let c2paPresent = false;
+  let remainingTextBudget = MAX_TEXT_SCAN_BYTES;
   let pos = 8; // skip PNG signature
 
   for (let i = 0; i < MAX_PNG_CHUNKS && pos + 12 <= buf.length; i++) {
@@ -320,37 +340,53 @@ function inspectPng(buf: Buffer): { exifMeta: ExifMeta | null; c2paPresent: bool
     } else if (type === 'caBX' || type === 'jumb') {
       meta.markersFound.push('C2PA');
       c2paPresent = true;
-      textBlobs.push(data.subarray(0, Math.min(data.length, MAX_TEXT_SCAN_BYTES)).toString('utf8'));
+      if (remainingTextBudget > 0) {
+        const chunkText = data.subarray(0, Math.min(data.length, remainingTextBudget)).toString('utf8');
+        textBlobs.push(chunkText);
+        remainingTextBudget = Math.max(0, remainingTextBudget - Buffer.byteLength(chunkText, 'utf8'));
+      }
     } else if (type === 'tEXt') {
       meta.markersFound.push('tEXt');
       const nul = data.indexOf(0);
-      if (nul > 0) {
+      if (nul > 0 && remainingTextBudget > 0) {
         const key = data.subarray(0, nul).toString('latin1');
-        const val = data.subarray(nul + 1, Math.min(data.length, MAX_TEXT_SCAN_BYTES)).toString('utf8');
+        const val = data.subarray(nul + 1, Math.min(data.length, nul + 1 + remainingTextBudget)).toString('utf8');
         if (/^software$/i.test(key) && !meta.software) meta.software = cleanAscii(val);
-        scanTextForMarkers(`${key}: ${val}`, meta, textBlobs, () => {
-          c2paPresent = true;
-        });
+        remainingTextBudget = scanTextForMarkers(
+          `${key}: ${val}`,
+          meta,
+          textBlobs,
+          () => {
+            c2paPresent = true;
+          },
+          remainingTextBudget,
+        );
       }
     } else if (type === 'zTXt') {
       meta.markersFound.push('zTXt');
       const nul = data.indexOf(0);
-      if (nul > 0 && nul + 2 <= data.length && data[nul + 1] === 0) {
+      if (nul > 0 && nul + 2 <= data.length && data[nul + 1] === 0 && remainingTextBudget > 0) {
         const key = data.subarray(0, nul).toString('latin1');
         try {
-          const val = inflateSync(data.subarray(nul + 2), { maxOutputLength: MAX_TEXT_SCAN_BYTES }).toString('utf8');
+          const val = inflateSync(data.subarray(nul + 2), { maxOutputLength: remainingTextBudget }).toString('utf8');
           if (/^software$/i.test(key) && !meta.software) meta.software = cleanAscii(val);
-          scanTextForMarkers(`${key}: ${val}`, meta, textBlobs, () => {
-            c2paPresent = true;
-          });
+          remainingTextBudget = scanTextForMarkers(
+            `${key}: ${val}`,
+            meta,
+            textBlobs,
+            () => {
+              c2paPresent = true;
+            },
+            remainingTextBudget,
+          );
         } catch {
-          // Ignore malformed compressed metadata chunks.
+          // Ignore malformed or over-budget compressed metadata chunks.
         }
       }
     } else if (type === 'iTXt') {
       meta.markersFound.push('iTXt');
       const nul1 = data.indexOf(0);
-      if (nul1 > 0 && nul1 + 3 < data.length) {
+      if (nul1 > 0 && nul1 + 3 < data.length && remainingTextBudget > 0) {
         const key = data.subarray(0, nul1).toString('utf8');
         const compFlag = data[nul1 + 1];
         const compMethod = data[nul1 + 2];
@@ -361,14 +397,20 @@ function inspectPng(buf: Buffer): { exifMeta: ExifMeta | null; c2paPresent: bool
           try {
             const val =
               compFlag === 1 && compMethod === 0
-                ? inflateSync(rawVal, { maxOutputLength: MAX_TEXT_SCAN_BYTES }).toString('utf8')
-                : rawVal.subarray(0, MAX_TEXT_SCAN_BYTES).toString('utf8');
+                ? inflateSync(rawVal, { maxOutputLength: remainingTextBudget }).toString('utf8')
+                : rawVal.subarray(0, remainingTextBudget).toString('utf8');
             if (/^software$/i.test(key) && !meta.software) meta.software = cleanAscii(val);
-            scanTextForMarkers(`${key}: ${val}`, meta, textBlobs, () => {
-              c2paPresent = true;
-            });
+            remainingTextBudget = scanTextForMarkers(
+              `${key}: ${val}`,
+              meta,
+              textBlobs,
+              () => {
+                c2paPresent = true;
+              },
+              remainingTextBudget,
+            );
           } catch {
-            // Ignore malformed compressed iTXt chunks.
+            // Ignore malformed or over-budget compressed iTXt chunks.
           }
         }
       }
@@ -500,24 +542,32 @@ export function inspectPhotoBuffer(params: {
     }
   }
 
-  // Compare capture location (in-app camera / browser GPS, or EXIF GPS fallback) against complaint location.
-  const effectiveCoords =
-    capture.lng !== null && capture.lat !== null
-      ? { lng: capture.lng, lat: capture.lat, accuracyM: capture.accuracyM }
-      : exifMeta?.gps
-        ? { lng: exifMeta.gps.lng, lat: exifMeta.gps.lat, accuracyM: null }
-        : null;
-
-  let captureDistanceM: number | null = null;
-  if (effectiveCoords) {
-    captureDistanceM = Math.round(
-      haversineMetres(effectiveCoords.lng, effectiveCoords.lat, complaintLocation.lng, complaintLocation.lat),
+  // Evaluate client capture GPS and embedded EXIF GPS independently so forged captureMeta cannot hide EXIF mismatch (D92).
+  let clientDistM: number | null = null;
+  if (capture.lng !== null && capture.lat !== null) {
+    clientDistM = Math.round(
+      haversineMetres(capture.lng, capture.lat, complaintLocation.lng, complaintLocation.lat),
     );
-    const threshold = Math.max(BASE_LOCATION_THRESHOLD_M, (effectiveCoords.accuracyM ?? 0) + 150);
-    if (captureDistanceM > threshold) {
-      addFlag('location_mismatch', `${captureDistanceM}m`);
+    const threshold = Math.max(BASE_LOCATION_THRESHOLD_M, (capture.accuracyM ?? 0) + 150);
+    if (clientDistM > threshold) {
+      addFlag('location_mismatch', `${clientDistM}m`);
     }
   }
+
+  let exifDistM: number | null = null;
+  if (exifMeta?.gps) {
+    exifDistM = Math.round(
+      haversineMetres(exifMeta.gps.lng, exifMeta.gps.lat, complaintLocation.lng, complaintLocation.lat),
+    );
+    if (exifDistM > BASE_LOCATION_THRESHOLD_M) {
+      addFlag('location_mismatch', `EXIF ${exifDistM}m`);
+    }
+  }
+
+  const captureDistanceM =
+    clientDistM !== null && exifDistM !== null
+      ? Math.max(clientDistM, exifDistM)
+      : (clientDistM ?? exifDistM);
 
   return {
     captureSource: capture.source,

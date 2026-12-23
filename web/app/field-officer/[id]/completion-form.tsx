@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState } from 'react';
+import { startTransition, useActionState, useEffect, useState, type FormEvent } from 'react';
 import { button, errorBox, field } from '../../ui';
 import { complete, type CompletionFormState } from '../actions';
 import { CameraCapture, type CameraCaptureLabels } from './camera-capture';
@@ -13,6 +13,7 @@ type Labels = Record<
   | 'completionNoteOptional'
   | 'aiCompletionHookNotice'
   | 'submitCompletion'
+  | 'submittingCompletion'
   | 'caseInvalid'
   | 'needPhoto'
   | 'needCompletionPhoto'
@@ -31,9 +32,23 @@ export function CompletionForm({
   labels: Labels;
 }) {
   const [state, action, pending] = useActionState<CompletionFormState, FormData>(complete, {});
+  const [syncSignal, setSyncSignal] = useState(0);
+
+  useEffect(() => {
+    if (state.error) {
+      setSyncSignal((n) => n + 1);
+    }
+  }, [state]);
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | HTMLInputElement | null;
+    const data = new FormData(event.currentTarget, submitter ?? undefined);
+    startTransition(() => action(data));
+  }
 
   return (
-    <form action={action} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+    <form action={action} onSubmit={handleSubmit} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
       <h2 className="text-lg font-bold">{labels.completionHeading}</h2>
       <input type="hidden" name="id" value={caseId} />
 
@@ -55,6 +70,7 @@ export function CompletionForm({
       <CameraCapture
         maxPhotos={3}
         required
+        syncSignal={syncSignal}
         labels={{
           inputLabel: labels.completionPhotosInput,
           openCamera: labels.openCamera,
@@ -79,7 +95,7 @@ export function CompletionForm({
       </p>
 
       <button type="submit" disabled={pending} className={`${button} w-full`}>
-        {pending ? '…' : labels.submitCompletion}
+        {pending ? labels.submittingCompletion : labels.submitCompletion}
       </button>
     </form>
   );

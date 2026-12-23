@@ -16,7 +16,8 @@ export function createI18n(lang: Lang) {
     lang,
     /** Screen text. `{name}` placeholders are filled from `values`, numbers in 0-9. */
     t(key: keyof typeof en, values: Record<string, string | number> = {}) {
-      return messages[lang][key].replace(/\{(\w+)\}/g, (m, k) => String(values[k] ?? m));
+      const template = messages[lang][key] ?? messages.en[key] ?? String(key);
+      return template.replace(/\{(\w+)\}/g, (m, k) => String(values[k] ?? m));
     },
     /** A fixed name from the database. The database holds English. */
     name(table: Table, code: string, english: string) {

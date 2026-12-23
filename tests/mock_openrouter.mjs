@@ -308,6 +308,18 @@ createServer(async (req, res) => {
         sql = `SELECT 1 AS n; SELECT 2 AS n`;
       } else if (qLine.includes('SNEAK_SLEEP')) {
         sql = `SELECT pg_sleep(5)`;
+      } else if (qLine.includes('SNEAK_DOLLAR')) {
+        sql = `SELECT $a$'$a$, set_config('app.allowed_wards', 'G/N', true) FROM qa_complaints`;
+      } else if (qLine.includes('SNEAK_ESCAPE')) {
+        sql = `SELECT E'\\'', count(*) FROM qa_complaints`;
+      } else if (qLine.includes('SNEAK_PG')) {
+        sql = `SELECT relname FROM pg_class LIMIT 5`;
+      } else if (qLine.includes('SNEAK_XML')) {
+        sql = `SELECT query_to_xml('SELECT * FROM users', true, false, '')`;
+      } else if (qLine.includes('SNEAK_COMMA')) {
+        sql = `SELECT c.id FROM qa_complaints c, users u LIMIT 1`;
+      } else if (qLine.includes('SNEAK_BASE')) {
+        sql = `SELECT count(*) FROM complaints`;
       } else if (qLine.includes('SNEAK_MANY')) {
         sql = `SELECT gs AS n FROM generate_series(1, 150) AS gs`;
       } else if (qLine.includes('खात्यानुसार') || qLine.includes('department')) {

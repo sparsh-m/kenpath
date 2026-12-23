@@ -240,10 +240,19 @@ export function formatCaseHistory(rows: CaseHistoryRow[], ctx: FormatCtx): Histo
       if (n.was_ai_suggested === true) details.push(ctx.t('ruleAiSuggestedTag' as never));
     }
 
+    const actorLabel =
+      r.actor === 'server'
+        ? ctx.t('actor_server' as never)
+        : r.actor === 'citizen'
+          ? ctx.t('actor_citizen' as never)
+          : r.actor === 'unknown'
+            ? ctx.t('actor_unknown' as never)
+            : r.actor;
+
     return {
       id: r.id,
       at: ctx.formatTime(r.at),
-      actor: r.actor,
+      actor: actorLabel,
       actionLabel: ctx.t(r.action as never),
       details,
     };

@@ -33,6 +33,9 @@ export function PointMap({ lng, lat, failed }: { lng: number; lat: number; faile
           layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
         },
       });
+      map.on('error', (ev) => {
+        if (!gone && !(ev as { sourceId?: string }).sourceId) setBroken(true);
+      });
       // Swiping belongs to the carousel, so the map does not pan by dragging.
       map.dragPan.disable();
       map.addControl(new maplibre.NavigationControl({ showCompass: false }));

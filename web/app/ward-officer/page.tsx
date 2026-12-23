@@ -82,6 +82,7 @@ export default async function WardOfficer({
 
       <WardNav
         active="cases"
+        ariaLabel={t('wardNavAriaLabel')}
         labels={{ cases: t('wardNavCases'), spots: t('wardNavSpots'), ask: t('wardNavAsk') }}
       />
 

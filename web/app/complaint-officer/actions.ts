@@ -6,7 +6,8 @@ import { after } from 'next/server';
 import { toPhone } from '@/lib/auth/citizen';
 import { clientAddress, requireRole } from '@/lib/auth/staff';
 import * as cases from '@/lib/cases';
-import { fileComplaint, MAX_PHOTOS, processComplaintIntake, toPhoto, wardAt } from '@/lib/complaints';
+import { fileComplaint, MAX_PHOTOS, processComplaintIntake, wardAt } from '@/lib/complaints';
+import { parsePhotoUploads } from '@/lib/photos';
 import { overrideCasePriority, type PriorityFormState } from '@/lib/priority';
 import { handleRuleFormAction, matchComplaintRules, type RuleFormState } from '@/lib/rules';
 
@@ -102,9 +103,8 @@ export async function register(_: RegisterState, form: FormData): Promise<Regist
   const ward = await wardAt(lng, lat);
   if (!ward || !staff.wards.some((w) => w.code === ward)) return { error: 'notYourWard' };
 
-  const files = form.getAll('photos').filter((f): f is File => f instanceof File && f.size > 0);
-  const photos = await Promise.all(files.map(async (f) => toPhoto(Buffer.from(await f.arrayBuffer()))));
-  if (files.length > MAX_PHOTOS || photos.some((p) => !p)) return { error: 'needPhoto' };
+  const photos = await parsePhotoUploads(form, 'photos', MAX_PHOTOS);
+  if (!photos) return { error: 'needPhoto' };
 
   const filed = await fileComplaint({
     by: {
@@ -118,7 +118,7 @@ export async function register(_: RegisterState, form: FormData): Promise<Regist
     lat,
     accuracy: null,
     ward,
-    photos: photos.map((p) => p!),
+    photos,
     address: await clientAddress(),
   });
   after(() => processComplaintIntake(filed!.id));

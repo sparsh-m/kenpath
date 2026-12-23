@@ -37,9 +37,10 @@ services:
       DATABASE_URL: postgres://wardpravah_app:${APP_DB_PASSWORD:-localdevapp}@db:5432/wardpravah
       AUDITOR_DATABASE_URL: postgres://auditor:${AUDITOR_DB_PASSWORD:-localdevauditor}@db:5432/wardpravah
       QA_DATABASE_URL: postgres://wardpravah_qa:${QA_DB_PASSWORD:-localdevqa}@db:5432/wardpravah
-      JWT_SECRET: ${JWT_SECRET:-}  # if empty, a random one is made at each start
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}  # set to true when served over HTTPS
+      JWT_SECRET: ${JWT_SECRET:-}  # if empty, a random one is made at each start (set >= 32 chars in production)
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}  # set to true when served over HTTPS (requires JWT_SECRET)
       CITIZEN_DEMO_CODE: ${CITIZEN_DEMO_CODE:-true}  # shows the sign-in code on screen; demonstration only
+      TRUST_PROXY: ${TRUST_PROXY:-false}  # set to true only behind a trusted reverse proxy setting X-Forwarded-For
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}  # empty: no type suggestions
       OPENROUTER_URL: ${OPENROUTER_URL:-}
       JEV_MODEL: ${JEV_MODEL:-}

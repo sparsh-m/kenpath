@@ -34,9 +34,9 @@ The administrator adds other staff, who get a temporary password to change at fi
 
 Before putting this online:
 
-- Serve it over HTTPS and set `COOKIE_SECURE=true`. It is off by default so that sign-in works on a local `http` address.
-- Put it behind a reverse proxy that sets `X-Forwarded-For`. Without one, the limit on wrong tries per network address can be got around by sending that header.
-- Change or remove the demo accounts.
+- Serve it over HTTPS and set `COOKIE_SECURE=true` along with a strong `JWT_SECRET` (`openssl rand -hex 32`) and `PRODUCTION_STRICT=true`. `COOKIE_SECURE=false` is only for local `http` development.
+- Put it behind a reverse proxy that sets `X-Forwarded-For` and set `TRUST_PROXY=true`. Without `TRUST_PROXY=true`, `X-Forwarded-For` is ignored so clients cannot spoof rate-limit addresses.
+- Change or remove the demo accounts and set strong database passwords (`POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, `AUDITOR_DB_PASSWORD`, `QA_DB_PASSWORD`).
 
 ## Citizen filing
 

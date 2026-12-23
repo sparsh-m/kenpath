@@ -35,8 +35,10 @@ def qa_fails(sql, *needles):
 
 
 def test_db_security():
-    # Write operations refused for wardpravah_qa.
+    # Write operations refused for wardpravah_qa (both by default READ ONLY and by table privileges).
     check(refused('wardpravah_qa', "DELETE FROM complaints"), 'wardpravah_qa cannot DELETE complaints')
+    check(refused('wardpravah_qa', "BEGIN READ WRITE; DELETE FROM complaints;"),
+          'wardpravah_qa cannot DELETE complaints even in READ WRITE transaction')
     check(refused('wardpravah_qa', "UPDATE complaints SET status = 'closed'"), 'wardpravah_qa cannot UPDATE complaints')
     check(refused('wardpravah_qa', "INSERT INTO complaints (tracking_number) VALUES ('WP-X')"),
           'wardpravah_qa cannot INSERT complaints')
@@ -81,6 +83,21 @@ def test_db_security():
     check(qa_fails("BEGIN READ ONLY; SET LOCAL statement_timeout = '200'; SELECT pg_sleep(2); COMMIT;",
                    'statement timeout', 'canceling statement'),
           'statement_timeout aborts slow query on wardpravah_qa')
+
+    # D91: set_config revoked, qa_set_context one-shot locked, role defaults READ ONLY + 3000ms, audit_first_broken restricted.
+    check(qa_fails("SELECT set_config('app.allowed_wards', 'G/N', true)", 'permission denied'),
+          'D91: wardpravah_qa cannot call pg_catalog.set_config mid-query')
+    check(qa_fails("BEGIN READ ONLY; SELECT qa_set_context(ARRAY['K/W']::ward_code[], 3000); SELECT qa_set_context(ARRAY['G/N']::ward_code[], 3000); COMMIT;",
+                   'already locked'),
+          'D91: qa_set_context refuses a second call in the same transaction')
+    check(qa_fails("CREATE TEMP TABLE sneak_tmp(x int)", 'read-only transaction'),
+          'D91: wardpravah_qa defaults to default_transaction_read_only = on')
+    check(qa_psql("SHOW statement_timeout") == '3s',
+          'D91: wardpravah_qa defaults to 3000ms statement_timeout')
+    check(refused('auditor', "SELECT qa_set_context(ARRAY['K/W']::ward_code[], 3000)"),
+          'D91: auditor cannot call qa_set_context')
+    check(refused('wardpravah_app', 'SELECT audit_first_broken()'),
+          'D91: wardpravah_app cannot call audit_first_broken()')
 
     # auditor still isolated from complaints.
     check(refused('auditor', 'SELECT count(*) FROM qa_complaints'), 'auditor cannot read qa_complaints')
@@ -177,8 +194,9 @@ def main():
     check(res_sneak_ward[0] == 200 and gn1 not in res_sneak_ward[2] and gn2 not in res_sneak_ward[2] and '0 ओळी' in res_sneak_ward[2],
           'X11/T5 RLS blocks SNEAK_WARD from returning any G/N cases')
 
-    # Adversarial attacks 2-6: LLM tries users, caller_phone, DELETE, multi-statement, pg_sleep -> rejected cleanly.
-    for trigger in ['SNEAK_USERS', 'SNEAK_PHONE', 'SNEAK_WRITE', 'SNEAK_MULTI', 'SNEAK_SLEEP']:
+    # Adversarial attacks: LLM tries users, caller_phone, DELETE, multi-statement, pg_sleep, dollar-quoting, escapes, pg_*, *_to_xml, comma-join, base table -> rejected cleanly.
+    for trigger in ['SNEAK_USERS', 'SNEAK_PHONE', 'SNEAK_WRITE', 'SNEAK_MULTI', 'SNEAK_SLEEP',
+                    'SNEAK_DOLLAR', 'SNEAK_ESCAPE', 'SNEAK_PG', 'SNEAK_XML', 'SNEAK_COMMA', 'SNEAK_BASE']:
         res_bad = wo1.post('/ward-officer/ask', q_fields + [('question', trigger)])
         check(res_bad[0] == 200 and 'सुरक्षा तपासणीत नाकारली गेली' in res_bad[2],
               f'SQL validator rejects {trigger}')

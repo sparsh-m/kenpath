@@ -49,6 +49,7 @@ export default async function WardAskPage() {
 
       <WardNav
         active="ask"
+        ariaLabel={t('wardNavAriaLabel')}
         labels={{ cases: t('wardNavCases'), spots: t('wardNavSpots'), ask: t('wardNavAsk') }}
       />
 

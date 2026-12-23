@@ -45,6 +45,9 @@ export function SpotsMap({ spots, failed }: { spots: SpotPin[]; failed: string }
           layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
         },
       });
+      map.on('error', (ev) => {
+        if (!gone && !(ev as { sourceId?: string }).sourceId) setBroken(true);
+      });
       map.addControl(new maplibre.NavigationControl({ showCompass: false }));
 
       if (items.length > 0) {

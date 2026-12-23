@@ -44,9 +44,7 @@ export function qaQuery<T>(wards: string[], work: (sql: postgres.Sql) => Promise
   const safeTimeout = Math.max(500, Math.min(10_000, Math.floor(timeoutMs)));
   return qaDb().begin('READ ONLY', async (tx) => {
     const sql = tx as unknown as postgres.Sql;
-    await sql`
-      SELECT set_config('app.allowed_wards', ${cleanWards.join(',')}, true),
-             set_config('statement_timeout', ${String(safeTimeout)}, true)`;
+    await sql`SELECT qa_set_context(${cleanWards}::ward_code[], ${safeTimeout})`;
     return work(sql);
   }) as Promise<T>;
 }

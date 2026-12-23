@@ -21,7 +21,7 @@ type Entry = {
 
 export default async function Audit({ searchParams }: { searchParams: Promise<{ before?: string }> }) {
   await requireRole('administrator');
-  const { t } = await getI18n();
+  const { t, lang } = await getI18n();
   const { before } = await searchParams;
   const sql = auditorDb();
   const [entries, [{ broken }], [latest]] = await Promise.all([
@@ -33,7 +33,19 @@ export default async function Audit({ searchParams }: { searchParams: Promise<{ 
     sql<{ broken: string | null }[]>`SELECT audit_first_broken() AS broken`,
     sql<{ id: string; checksum: string }[]>`SELECT id, encode(checksum, 'hex') AS checksum FROM audit_log ORDER BY id DESC LIMIT 1`,
   ]);
-  const time = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Kolkata' });
+  const time = new Intl.DateTimeFormat(lang === 'mr' ? 'mr-IN-u-nu-latn' : 'en-GB', {
+    dateStyle: 'medium',
+    timeStyle: 'medium',
+    timeZone: 'Asia/Kolkata',
+  });
+  const actorLabel = (actor: string) =>
+    actor === 'server'
+      ? t('actor_server')
+      : actor === 'citizen'
+        ? t('actor_citizen')
+        : actor === 'unknown'
+          ? t('actor_unknown')
+          : actor;
   const oldest = entries.at(-1)?.id;
 
   return (
@@ -64,7 +76,7 @@ export default async function Audit({ searchParams }: { searchParams: Promise<{ 
               {e.target && ` · ${e.target}`}
             </p>
             <p className="text-sm text-slate-600">
-              {time.format(e.at)} · {e.actor}
+              {time.format(e.at)} · {actorLabel(e.actor)}
               {e.address && ` · ${e.address}`}
             </p>
             {Boolean(e.old_value || e.new_value) && (

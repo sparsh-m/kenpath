@@ -69,11 +69,12 @@ const FORBIDDEN_SQL_WORDS = [
   'set', 'reset', 'show', 'begin', 'start', 'commit', 'rollback', 'savepoint',
   'lock', 'vacuum', 'analyze', 'cluster', 'reindex', 'listen', 'notify', 'unlisten',
   'load', 'checkpoint', 'discard',
-  'pg_sleep', 'pg_read_file', 'pg_read_binary_file', 'pg_ls_dir', 'pg_stat_activity',
-  'pg_terminate_backend', 'pg_cancel_backend', 'dblink', 'lo_import', 'lo_export',
-  'set_config', 'current_setting',
+  'dblink', 'lo_import', 'lo_export',
+  'set_config', 'current_setting', 'qa_set_context',
   'users', 'user_wards', 'sessions', 'refresh_tokens', 'sign_in_failures',
   'audit_log', 'otp_codes', 'complaint_photos', 'case_history', 'settings',
+  'complaints', 'inspections', 'ward_reviews', 'completions', 'complaint_rules',
+  'complaint_duplicate_candidates',
   'caller_phone', 'caller_name', 'whatsapp_number', 'password_hash',
   'citizen_id', 'registered_by', 'officer_id', 'ward_officer_id', 'decided_by',
   'pg_catalog', 'information_schema',
@@ -81,28 +82,213 @@ const FORBIDDEN_SQL_WORDS = [
 
 const FORBIDDEN_REGEX = new RegExp(`\\b(${FORBIDDEN_SQL_WORDS.join('|')})\\b`, 'i');
 
+const ALLOWED_QA_RELATIONS = new Set([
+  'qa_complaints',
+  'qa_inspections',
+  'qa_ward_reviews',
+  'qa_completions',
+  'qa_complaint_rules',
+  'wards',
+  'designations',
+  'departments',
+  'categories',
+  'complaint_types',
+  'rule_documents',
+  'rules',
+  'rule_complaint_types',
+]);
+
+const SAFE_TABLE_FUNCTIONS = new Set([
+  'generate_series',
+  'unnest',
+  'jsonb_array_elements',
+  'jsonb_array_elements_text',
+]);
+
+const CLAUSE_END_WORDS = new Set([
+  'where', 'group', 'having', 'window', 'union', 'intersect', 'except',
+  'order', 'limit', 'offset', 'fetch', 'for',
+]);
+
+const FROM_ARG_FUNCTIONS = new Set(['extract', 'trim', 'substring', 'overlay', 'position']);
+
 function stripSingleQuotedStrings(sql: string): string {
-  return sql.replace(/'(?:''|[^'])*'/g, "''");
+  return sql.replace(/'(?:''|[^'])*'/g, ' __STR__ ');
+}
+
+function unwrapIdent(token: string): string | null {
+  if (/^"(?:""|[^"])+"$/.test(token)) {
+    return token.slice(1, -1).replace(/""/g, '"');
+  }
+  if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(token)) {
+    return token.toLowerCase();
+  }
+  return null;
+}
+
+function tokenizeSql(normalized: string): string[] {
+  return normalized.match(/[(),.[\];]|"(?:""|[^"])*"|[a-zA-Z_][a-zA-Z0-9_]*|\S/g) ?? [];
+}
+
+function skipBalancedParens(tokens: string[], openIdx: number): number {
+  let depth = 0;
+  for (let i = openIdx; i < tokens.length; i++) {
+    if (tokens[i] === '(') depth++;
+    else if (tokens[i] === ')') {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
+function validateFromAllowlist(normalized: string): string | null {
+  const tokens = tokenizeSql(normalized);
+  if (tokens.length === 0) return 'empty_sql';
+
+  const cteNames = new Set<string>();
+  if (tokens[0].toLowerCase() === 'with') {
+    let idx = 1;
+    if (tokens[idx]?.toLowerCase() === 'recursive') idx++;
+    while (idx < tokens.length) {
+      const cte = unwrapIdent(tokens[idx] ?? '');
+      if (!cte) return 'invalid_cte_syntax';
+      cteNames.add(cte);
+      idx++;
+      if (tokens[idx] === '(') {
+        idx = skipBalancedParens(tokens, idx);
+        if (idx < 0) return 'unbalanced_cte_parens';
+      }
+      if (tokens[idx]?.toLowerCase() !== 'as') return 'invalid_cte_syntax';
+      idx++;
+      if (tokens[idx]?.toLowerCase() === 'not') idx++;
+      if (tokens[idx]?.toLowerCase() === 'materialized') idx++;
+      if (tokens[idx] !== '(') return 'invalid_cte_syntax';
+      idx = skipBalancedParens(tokens, idx);
+      if (idx < 0) return 'unbalanced_cte_parens';
+      if (tokens[idx] === ',') {
+        idx++;
+        continue;
+      }
+      break;
+    }
+  }
+
+  let depth = 0;
+  const fromArgDepths: number[] = [];
+  const inFromListAtDepth = new Set<number>();
+
+  const validateRelationAt = (startIdx: number): string | null => {
+    let j = startIdx;
+    const kw = tokens[j]?.toLowerCase();
+    if (kw === 'lateral' || kw === 'only') j++;
+    const tok = tokens[j];
+    if (!tok) return 'missing_relation';
+    if (tok === '(') {
+      const inner = tokens[j + 1]?.toLowerCase();
+      if (inner !== 'select' && inner !== 'with' && inner !== '(') {
+        return 'invalid_subquery_relation';
+      }
+      return null;
+    }
+    const ident = unwrapIdent(tok);
+    if (!ident) return `invalid_relation:${tok}`;
+    if (tokens[j + 1] === '(') {
+      if (!SAFE_TABLE_FUNCTIONS.has(ident)) {
+        return `forbidden_table_function:${ident}`;
+      }
+      return null;
+    }
+    if (tokens[j + 1] === '.') {
+      return 'schema_qualified_relation_forbidden';
+    }
+    if (!ALLOWED_QA_RELATIONS.has(ident) && !cteNames.has(ident)) {
+      return `forbidden_relation:${ident}`;
+    }
+    return null;
+  };
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    const lower = tok.toLowerCase();
+
+    if (tok === '(' || tok === '[') {
+      const prev = tokens[i - 1]?.toLowerCase();
+      depth++;
+      if (tok === '(' && prev && FROM_ARG_FUNCTIONS.has(prev)) {
+        fromArgDepths.push(depth);
+      }
+      continue;
+    }
+    if (tok === ')' || tok === ']') {
+      inFromListAtDepth.delete(depth);
+      if (tok === ')' && fromArgDepths.at(-1) === depth) fromArgDepths.pop();
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    if (inFromListAtDepth.has(depth) && tok === ',') {
+      const err = validateRelationAt(i + 1);
+      if (err) return err;
+      continue;
+    }
+    if (inFromListAtDepth.has(depth) && CLAUSE_END_WORDS.has(lower)) {
+      inFromListAtDepth.delete(depth);
+      continue;
+    }
+    if (lower === 'from') {
+      if (fromArgDepths.includes(depth) || tokens[i - 1]?.toLowerCase() === 'distinct') {
+        continue;
+      }
+      inFromListAtDepth.add(depth);
+      const err = validateRelationAt(i + 1);
+      if (err) return err;
+      continue;
+    }
+    if (lower === 'join') {
+      const err = validateRelationAt(i + 1);
+      if (err) return err;
+    }
+  }
+
+  return null;
 }
 
 /**
  * Validates that generated SQL is a single read-only SELECT/WITH statement touching only
- * allowlisted QA views/reference tables. Returns cleaned SQL without trailing semicolon, or null.
+ * allowlisted QA views/reference tables. Returns cleaned SQL without trailing semicolon, or error.
  */
 export function validateQaSql(rawSql: string): { ok: true; sql: string } | { ok: false; reason: string } {
   const trimmed = rawSql.trim().replace(/;+\s*$/, '').trim();
   if (!trimmed) return { ok: false, reason: 'empty_sql' };
   if (trimmed.length > 4000) return { ok: false, reason: 'sql_too_long' };
-  if (/;|--|\/\*/.test(stripSingleQuotedStrings(trimmed))) {
-    return { ok: false, reason: 'multi_statement_or_comment' };
+  if (trimmed.includes('$') || trimmed.includes('\\')) {
+    return { ok: false, reason: 'forbidden_dollar_or_escape' };
   }
   const normalized = stripSingleQuotedStrings(trimmed);
+  if (normalized.includes("'")) {
+    return { ok: false, reason: 'unclosed_quote' };
+  }
+  if (/;|--|\/\*|\*\//.test(normalized)) {
+    return { ok: false, reason: 'multi_statement_or_comment' };
+  }
   if (!/^(select|with)\b/i.test(normalized)) {
     return { ok: false, reason: 'not_select_or_with' };
   }
   const badWord = normalized.match(FORBIDDEN_REGEX);
   if (badWord) {
     return { ok: false, reason: `forbidden_token:${badWord[1].toLowerCase()}` };
+  }
+  const pgMatch = normalized.match(/\b(pg_[a-z0-9_]*)\b/i);
+  if (pgMatch) {
+    return { ok: false, reason: `forbidden_pg_token:${pgMatch[1].toLowerCase()}` };
+  }
+  const xmlMatch = normalized.match(/\b([a-z0-9_]*_to_xml[a-z0-9_]*)\b/i);
+  if (xmlMatch) {
+    return { ok: false, reason: `forbidden_xml_token:${xmlMatch[1].toLowerCase()}` };
+  }
+  const relationError = validateFromAllowlist(normalized);
+  if (relationError) {
+    return { ok: false, reason: relationError };
   }
   return { ok: true, sql: trimmed };
 }

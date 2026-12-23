@@ -54,37 +54,55 @@ export function CameraCapture({
   maxPhotos,
   required = false,
   resetSignal = 0,
+  syncSignal = 0,
   labels,
 }: {
   maxPhotos: number;
   required?: boolean;
   resetSignal?: number;
+  syncSignal?: number;
   labels: CameraCaptureLabels;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const mountedRef = useRef(true);
+  const capturingRef = useRef(false);
 
   const [items, setItems] = useState<CapturedItem[]>([]);
+  const itemsRef = useRef<CapturedItem[]>([]);
+  itemsRef.current = items;
+
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState(false);
+  const [capturing, setCapturing] = useState(false);
   const [gpsStatus, setGpsStatus] = useState<'idle' | 'ready' | 'unavailable'>('idle');
   const gpsRef = useRef<GpsFix>({ lng: null, lat: null, accuracyM: null });
+
+  function syncInputFiles(currentItems: CapturedItem[]) {
+    if (!fileInputRef.current || typeof DataTransfer === 'undefined') return;
+    const dt = new DataTransfer();
+    for (const item of currentItems) dt.items.add(item.file);
+    fileInputRef.current.files = dt.files;
+  }
 
   function stopCamera() {
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) track.stop();
       streamRef.current = null;
     }
-    setCameraOpen(false);
+    if (mountedRef.current) setCameraOpen(false);
   }
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (streamRef.current) {
         for (const track of streamRef.current.getTracks()) track.stop();
         streamRef.current = null;
       }
+      for (const it of itemsRef.current) URL.revokeObjectURL(it.previewUrl);
     };
   }, []);
 
@@ -99,11 +117,16 @@ export function CameraCapture({
   }, [resetSignal]);
 
   useEffect(() => {
-    if (!fileInputRef.current || typeof DataTransfer === 'undefined') return;
-    const dt = new DataTransfer();
-    for (const item of items) dt.items.add(item.file);
-    fileInputRef.current.files = dt.files;
-  }, [items]);
+    syncInputFiles(items);
+  }, [items, syncSignal]);
+
+  useEffect(() => {
+    const el = fileInputRef.current;
+    if (!el) return;
+    const onNativeCancel = () => syncInputFiles(itemsRef.current);
+    el.addEventListener('cancel', onNativeCancel);
+    return () => el.removeEventListener('cancel', onNativeCancel);
+  }, []);
 
   async function openCamera() {
     setCameraError(false);
@@ -113,6 +136,7 @@ export function CameraCapture({
     }
     try {
       const gpsPromise = requestGps().then((fix) => {
+        if (!mountedRef.current) return fix;
         gpsRef.current = fix;
         setGpsStatus(fix.lng !== null && fix.lat !== null ? 'ready' : 'unavailable');
         return fix;
@@ -121,79 +145,100 @@ export function CameraCapture({
         video: { facingMode: { ideal: 'environment' } },
         audio: false,
       });
+      if (!mountedRef.current) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
       streamRef.current = stream;
       setCameraOpen(true);
       requestAnimationFrame(() => {
-        if (videoRef.current) {
+        if (mountedRef.current && videoRef.current) {
           videoRef.current.srcObject = stream;
           videoRef.current.play().catch(() => {});
         }
       });
       await gpsPromise;
     } catch {
-      setCameraError(true);
+      if (mountedRef.current) setCameraError(true);
       stopCamera();
     }
   }
 
   async function captureFrame() {
     const video = videoRef.current;
-    if (!video || items.length >= maxPhotos) return;
-    const width = video.videoWidth || 1280;
-    const height = video.videoHeight || 720;
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0, width, height);
+    if (!video || capturingRef.current || itemsRef.current.length >= maxPhotos) return;
+    capturingRef.current = true;
+    setCapturing(true);
+    try {
+      const width = video.videoWidth || 1280;
+      const height = video.videoHeight || 720;
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0, width, height);
 
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88));
-    if (!blob) return;
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88));
+      if (!blob || !mountedRef.current) return;
 
-    const fix = gpsRef.current.lng !== null ? gpsRef.current : await requestGps();
-    gpsRef.current = fix;
-    setGpsStatus(fix.lng !== null && fix.lat !== null ? 'ready' : 'unavailable');
+      const fix = gpsRef.current.lng !== null ? gpsRef.current : await requestGps();
+      if (!mountedRef.current) return;
+      gpsRef.current = fix;
+      setGpsStatus(fix.lng !== null && fix.lat !== null ? 'ready' : 'unavailable');
 
-    const nowIso = new Date().toISOString();
-    const file = new File([blob], `camera-${Date.now()}.jpg`, { type: 'image/jpeg' });
-    const previewUrl = URL.createObjectURL(blob);
+      const nowIso = new Date().toISOString();
+      const file = new File([blob], `camera-${Date.now()}.jpg`, { type: 'image/jpeg' });
+      const previewUrl = URL.createObjectURL(blob);
 
-    setItems((prev) => [
-      ...prev.slice(0, maxPhotos - 1),
-      {
-        key: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        file,
-        previewUrl,
-        source: 'in_app_camera',
-        capturedAt: nowIso,
-        lng: fix.lng,
-        lat: fix.lat,
-        accuracyM: fix.accuracyM,
-      },
-    ]);
+      setItems((prev) => {
+        if (prev.length >= maxPhotos) {
+          URL.revokeObjectURL(previewUrl);
+          return prev;
+        }
+        return [
+          ...prev,
+          {
+            key: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+            file,
+            previewUrl,
+            source: 'in_app_camera',
+            capturedAt: nowIso,
+            lng: fix.lng,
+            lat: fix.lat,
+            accuracyM: fix.accuracyM,
+          },
+        ];
+      });
+    } finally {
+      capturingRef.current = false;
+      if (mountedRef.current) setCapturing(false);
+    }
   }
 
-  async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
+  function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const chosen = Array.from(e.target.files ?? []);
-    if (chosen.length === 0) return;
+    if (chosen.length === 0) {
+      // OS Cancel can clear input.files; restore existing items.
+      syncInputFiles(itemsRef.current);
+      return;
+    }
 
-    const fix = await requestGps();
     const nowIso = new Date().toISOString();
-    const next: CapturedItem[] = chosen.slice(0, maxPhotos).map((file, idx) => ({
-      key: `${Date.now()}-${idx}-${file.name}`,
-      file,
-      previewUrl: URL.createObjectURL(file),
-      source: 'file_fallback',
-      capturedAt: nowIso,
-      lng: fix.lng,
-      lat: fix.lat,
-      accuracyM: fix.accuracyM,
-    }));
-
     setItems((prev) => {
-      for (const it of prev) URL.revokeObjectURL(it.previewUrl);
-      return next;
+      const room = Math.max(0, maxPhotos - prev.length);
+      if (room === 0) return prev;
+      const added: CapturedItem[] = chosen.slice(0, room).map((file, idx) => ({
+        key: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2)}-${file.name}`,
+        file,
+        previewUrl: URL.createObjectURL(file),
+        source: 'file_fallback',
+        capturedAt: nowIso,
+        lng: null,
+        lat: null,
+        accuracyM: null,
+      }));
+      return [...prev, ...added];
     });
   }
 
@@ -249,7 +294,7 @@ export function CameraCapture({
             <button
               type="button"
               onClick={captureFrame}
-              disabled={items.length >= maxPhotos}
+              disabled={capturing || items.length >= maxPhotos}
               className={`${plainButton} border-slate-900 bg-slate-900 text-sm text-white disabled:opacity-50`}
             >
               {labels.captureFrame}

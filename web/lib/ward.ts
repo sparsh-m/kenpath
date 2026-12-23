@@ -6,7 +6,7 @@ import { createI18n, type Lang } from '@/lib/i18n';
 import type { ChecklistEntry, InspectionRecord } from '@/lib/inspections';
 import { generateWardSummary, hasOpenRouterKey } from '@/lib/openrouter';
 import type { PhotoCheckSummary } from '@/lib/photo-checks';
-import { readPhotoDataUrl } from '@/lib/photos';
+import { readPhotoDataUrlSafe } from '@/lib/photos';
 import { getComplaintRules } from '@/lib/rules';
 
 export const WARD_TABS = {
@@ -1030,6 +1030,13 @@ export async function summarizeWardCase(
         SELECT status::text AS status FROM complaints WHERE id = ${caseId} FOR UPDATE`;
       if (!locked || locked.status !== 'inspected') return false;
 
+      const [latestInspection] = await tx<{ id: string }[]>`
+        SELECT id FROM inspections
+         WHERE complaint_id = ${caseId} AND submitted_at IS NOT NULL
+         ORDER BY submitted_at DESC, id DESC
+         LIMIT 1`;
+      if (!latestInspection || latestInspection.id !== inspection.id) return false;
+
       if (params.preserveExistingOnFailure) {
         await tx`
           INSERT INTO ward_reviews (
@@ -1093,8 +1100,12 @@ export async function summarizeWardCase(
 
   try {
     const [complaintPhotos, inspectionPhotos] = await Promise.all([
-      Promise.all(complaintPhotoRows.map((p) => readPhotoDataUrl(p.id, p.content_type))),
-      Promise.all(inspectionPhotoRows.map((p) => readPhotoDataUrl(p.id, p.content_type))),
+      Promise.all(complaintPhotoRows.map((p) => readPhotoDataUrlSafe(p.id, p.content_type))).then((urls) =>
+        urls.filter((u): u is string => u !== null),
+      ),
+      Promise.all(inspectionPhotoRows.map((p) => readPhotoDataUrlSafe(p.id, p.content_type))).then((urls) =>
+        urls.filter((u): u is string => u !== null),
+      ),
     ]);
 
     const checklistForModel = checklist.map((item) => {

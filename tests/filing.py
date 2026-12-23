@@ -75,14 +75,23 @@ def main():
     check('10-digit' in ask_for_code(b, '12345')[0], 'a bad mobile number is refused')
     page, code = ask_for_code(b, '98200 00001')
     check(code is not None, 'demo mode shows the code on screen')
-    check('30 seconds' in ask_for_code(Browser(), '9820000001')[0], 'a second code cannot be asked for at once')
+    check(psql(f"SELECT count(*) FROM sign_in_failures WHERE address = 'citizen:{b.address}'") == '0',
+          'D92: clean citizen OTP request does not count against sign_in_failures')
+    wait_page, _ = ask_for_code(Browser(), '9820000001')
+    check('30 seconds' in wait_page and 'value="+919820000001"' in wait_page,
+          'a second code cannot be asked for at once and preserves phone on codeWait')
     wrong = '000000' if code != '000000' else '111111'
     for _ in range(5):
         page = give_code(b, page, wrong)[2]
+    check('<strong class="text-lg">' not in page, 'D92: dead demo code is cleared from screen after 5 wrong tries')
+    check(psql(f"SELECT count(*) FROM sign_in_failures WHERE address = 'citizen:{b.address}'") == '5',
+          'D92: wrong OTP attempts are counted in sign_in_failures')
     give_code(b, page, code)
     check('access' not in b.cookies, 'after five wrong tries the code is dead')
 
     c = citizen('9820000002')
+    check(psql(f"SELECT count(*) FROM sign_in_failures WHERE address = 'citizen:{c.address}'") == '0',
+          'D92: clean citizen OTP sign-in does not add sign_in_failures rows')
     for path in ['/admin', '/field-officer', '/admin/audit']:
         check(redirects_to(c.get(path), '/sign-in'), f'a citizen cannot open {path}')
     form = c.form('/report', 'name="photos"')

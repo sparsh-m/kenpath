@@ -2,12 +2,13 @@
 // Every step tolerates missing OpenRouter keys or upstream errors (T1).
 import { db, transaction } from '@/lib/db';
 import { detectEmergencyAndAgency, embedText, hasOpenRouterKey } from '@/lib/openrouter';
-import { readPhotoDataUrl } from '@/lib/photos';
+import { readPhotoDataUrlSafe } from '@/lib/photos';
 
 type IntakeRow = {
   id: string;
   ward: string;
   description: string | null;
+  description_en: string | null;
   effective_type: string | null;
   created_at: Date;
 };
@@ -27,12 +28,14 @@ export async function analyzeFlags(complaintId: string) {
   const sql = db();
   try {
     const [c] = await sql<IntakeRow[]>`
-      SELECT id, ward::text AS ward, description, coalesce(type::text, suggested_type::text) AS effective_type, created_at
+      SELECT id, ward::text AS ward, description, description_en,
+             coalesce(type::text, suggested_type::text) AS effective_type, created_at
         FROM complaints
        WHERE id = ${complaintId}`;
     if (!c) return;
 
     const description = c.description?.trim() || null;
+    const embeddingText = (c.description_en ?? c.description)?.trim() || null;
     let vectorLiteral: string | null = null;
 
     if (hasOpenRouterKey()) {
@@ -40,13 +43,14 @@ export async function analyzeFlags(complaintId: string) {
         SELECT id, content_type FROM complaint_photos
          WHERE complaint_id = ${complaintId} AND kind = 'complaint'
          ORDER BY created_at, id`;
-      const photos = await Promise.all(photoRows.map((p) => readPhotoDataUrl(p.id, p.content_type)));
+      const photos = (await Promise.all(photoRows.map((p) => readPhotoDataUrlSafe(p.id, p.content_type))))
+        .filter((url): url is string => url !== null);
 
       const [flagRes, embRes] = await Promise.allSettled([
         description || photos.length > 0
           ? detectEmergencyAndAgency({ description, photos })
           : Promise.resolve(null),
-        description ? embedText(description) : Promise.resolve(null),
+        embeddingText ? embedText(embeddingText) : Promise.resolve(null),
       ]);
 
       if (flagRes.status === 'fulfilled') {

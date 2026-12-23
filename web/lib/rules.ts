@@ -4,7 +4,7 @@ import type { Role } from '@/lib/auth/staff';
 import { db, transaction } from '@/lib/db';
 import { selectApplicableRules, type RuleCandidate } from '@/lib/jev';
 import { EMBEDDING_DIM, embedText, hasOpenRouterKey } from '@/lib/openrouter';
-import { readPhotoDataUrl } from '@/lib/photos';
+import { readPhotoDataUrlSafe } from '@/lib/photos';
 
 export const RULE_LABEL_KEYS = [
   'rulesHeading', 'rulesGuiltDisclaimer', 'ruleUncheckedWarning', 'ruleSectionLabel', 'rulePageLabel',
@@ -268,10 +268,22 @@ export async function matchComplaintRules(complaintId: string) {
       .slice(0, MAX_RULE_CANDIDATES);
 
     if (candidates.length === 0) {
-      await sql`
-        UPDATE complaints
-           SET rule_match_status = 'done', rules_matched_at = now()
-         WHERE id = ${complaintId}`;
+      await transaction(async (tx) => {
+        const [locked] = await tx<{ effective_type: string | null }[]>`
+          SELECT coalesce(type::text, suggested_type::text) AS effective_type
+            FROM complaints
+           WHERE id = ${complaintId}
+           FOR UPDATE`;
+        if (!locked || locked.effective_type !== c.effective_type) return;
+
+        await tx`
+          DELETE FROM complaint_rules
+           WHERE complaint_id = ${complaintId} AND source = 'ai' AND status = 'suggested'`;
+        await tx`
+          UPDATE complaints
+             SET rule_match_status = 'done', rules_matched_at = now()
+           WHERE id = ${complaintId}`;
+      });
       return;
     }
 
@@ -279,7 +291,8 @@ export async function matchComplaintRules(complaintId: string) {
       SELECT id, content_type FROM complaint_photos
        WHERE complaint_id = ${complaintId} AND kind = 'complaint'
        ORDER BY created_at, id`;
-    const photos = await Promise.all(photoRows.map((p) => readPhotoDataUrl(p.id, p.content_type)));
+    const photos = (await Promise.all(photoRows.map((p) => readPhotoDataUrlSafe(p.id, p.content_type))))
+      .filter((url): url is string => url !== null);
 
     const selection = await selectApplicableRules({
       description: matchText,
@@ -291,6 +304,17 @@ export async function matchComplaintRules(complaintId: string) {
 
     const candidateByKey = new Map(candidates.map((cand) => [cand.key, cand]));
     await transaction(async (tx) => {
+      const [locked] = await tx<{ effective_type: string | null }[]>`
+        SELECT coalesce(type::text, suggested_type::text) AS effective_type
+          FROM complaints
+         WHERE id = ${complaintId}
+         FOR UPDATE`;
+      if (!locked || locked.effective_type !== c.effective_type) return;
+
+      await tx`
+        DELETE FROM complaint_rules
+         WHERE complaint_id = ${complaintId} AND source = 'ai' AND status = 'suggested'`;
+
       for (const s of selection.selected) {
         const cand = candidateByKey.get(s.key);
         if (!cand) continue;

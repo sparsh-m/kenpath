@@ -120,15 +120,20 @@ def main():
     check('Select a valid rule' in bad_att[2], 'X12: invented rule key is rejected on manual attach')
 
     # 5. D67: Assigning mr_hawker with type='hawkers' (changed from suggested_type='pothole') triggers re-match
-    #    without overwriting accepted (mmc:313A, cleanliness:4.1) or removed (vendors:3) rows!
+    #    without overwriting accepted (mmc:313A, cleanliness:4.1) or removed (vendors:3) rows, and clears stale suggested rules!
+    stale_check = psql(
+        f"INSERT INTO complaint_rules (complaint_id, rule_key, source, status) "
+        f"VALUES ({mr_id}, 'mmc:61', 'ai', 'suggested') ON CONFLICT DO NOTHING"
+    )
     fo_enc_id = psql("SELECT id FROM users WHERE department = 'encroachment_removal' AND role = 'field_officer' ORDER BY staff_id LIMIT 1")
     act(co, 'queue', mr_hawker, 'name="officer"', type='hawkers', department='encroachment_removal', severity='medium', officer=fo_enc_id)
     time.sleep(0.8)
     wait_for_rules(mr_hawker)
     check(psql(f"SELECT status, source FROM complaint_rules WHERE complaint_id = {mr_id} AND rule_key = 'mmc:313A'") == 'accepted|ai'
           and psql(f"SELECT status FROM complaint_rules WHERE complaint_id = {mr_id} AND rule_key = 'vendors:3'") == 'removed'
-          and psql(f"SELECT status, source FROM complaint_rules WHERE complaint_id = {mr_id} AND rule_key = 'cleanliness:4.1'") == 'accepted|manual',
-          'D67: re-matching after CO type change never overwrites officer accepted or removed decisions')
+          and psql(f"SELECT status, source FROM complaint_rules WHERE complaint_id = {mr_id} AND rule_key = 'cleanliness:4.1'") == 'accepted|manual'
+          and psql(f"SELECT count(*) FROM complaint_rules WHERE complaint_id = {mr_id} AND rule_key = 'mmc:61' AND status = 'suggested'") == '0',
+          'D67: re-matching after CO type change clears stale AI suggestions and preserves accepted/removed decisions')
 
     # 6. D68: Authorization checks — CO cannot edit once assigned; Administrator cannot edit; FO/WO edit within scope.
     co_assigned_card = co_card(co.get('/complaint-officer?tab=assigned')[2], mr_hawker)

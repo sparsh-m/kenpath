@@ -265,7 +265,7 @@ def main():
     check('location_mismatch' in psql(f"SELECT ai_authenticity_flags::text FROM complaint_photos WHERE complaint_id = {gps_cid} AND kind = 'completion' ORDER BY id DESC LIMIT 1"),
           'location_mismatch flag stored on complaint_photos')
 
-    # Return to FO, then test EXIF GPS mismatch -> return -> close with near in-app camera GPS.
+    # Return to FO, then test forged near captureMeta + far EXIF GPS -> must still hold!
     wo_gps_detail = wo1.get(f'/ward-officer/{gps_cid}')[2]
     check('Capture location far from complaint' in wo_gps_detail, 'WO sees location_mismatch warning')
     ret_gps_fields, _ = forms(wo_gps_detail, 'value="return_completion"')
@@ -275,13 +275,16 @@ def main():
         exif_tiff=make_tiff_exif(make='Pixel', model='8', gps=(float(COLABA[1]), float(COLABA[0]))),
         extra_tag=b'exif-gps-far',
     )
+    forged_near_meta = json.dumps([{'source': 'in_app_camera', 'capturedAt': '2026-12-23T04:02:00Z',
+                                    'lng': float(ANDHERI[0]), 'lat': float(ANDHERI[1]), 'accuracyM': 10}])
     gps_fields_2, _ = forms(fo1.get(f'/field-officer/{gps_cid}')[2], 'name="note"')
     post_multipart(
         fo1, f'/field-officer/{gps_cid}',
-        gps_fields_2 + [('id', gps_cid), ('note', 'EXIF GPS far test')],
+        gps_fields_2 + [('id', gps_cid), ('note', 'EXIF GPS far test'), ('captureMeta', forged_near_meta)],
         [('photos', 'exif-far.jpg', 'image/jpeg', exif_gps_far)],
     )
-    check(case(case_gps, 'status') == 'completion_review', 'EXIF GPS fallback mismatch also holds case')
+    check(case(case_gps, 'status') == 'completion_review',
+          'D92: forged near captureMeta cannot suppress far EXIF GPS location_mismatch')
 
     wo_gps_detail_2 = wo1.get(f'/ward-officer/{gps_cid}')[2]
     ret_gps_fields_2, _ = forms(wo_gps_detail_2, 'value="return_completion"')
@@ -385,6 +388,11 @@ def main():
     )
     check(case(case_t1_flag, 'status') == 'completion_review',
           'T1/D81: AI14 reuse flag still holds case even when AI9 fails')
+
+    # Missing photo file on disk (ENOENT) must return 404, not 500.
+    missing_pid = psql(f"SELECT id FROM complaint_photos WHERE complaint_id = {t1_ok_cid} AND kind = 'completion' LIMIT 1")
+    sign_in.subprocess.check_call(['docker', 'compose', 'exec', '-T', 'web', 'rm', '-f', f'/data/uploads/{missing_pid}'])
+    check(wo1.get(f'/photos/{missing_pid}')[0] == 404, 'missing photo file on disk returns 404 instead of 500')
 
     print(f'ALL {sign_in.passed} PHOTO VERIFICATION CHECKS PASSED')
 

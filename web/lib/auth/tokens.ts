@@ -10,12 +10,20 @@ const ISSUER = 'wardpravah';
 const AUDIENCE = 'wardpravah'; // staff and citizens; the database says which
 
 // Kept on globalThis so that the proxy and the pages sign and check with the same key.
-const keys = globalThis as unknown as { jwtKey?: Uint8Array };
+const keys = globalThis as unknown as { jwtKey?: Uint8Array; jwtWarned?: boolean };
 
 function key() {
   if (!keys.jwtKey) {
-    const secret = process.env.JWT_SECRET;
+    const secret = process.env.JWT_SECRET?.trim();
+    const strict = process.env.COOKIE_SECURE === 'true' || process.env.PRODUCTION_STRICT === 'true';
+    if (strict && (!secret || secret.length < 32)) {
+      throw new Error('JWT_SECRET (at least 32 characters) is required when COOKIE_SECURE=true or PRODUCTION_STRICT=true');
+    }
     if (secret && secret.length < 32) throw new Error('JWT_SECRET must be at least 32 characters');
+    if (!secret && !keys.jwtWarned) {
+      keys.jwtWarned = true;
+      console.warn('SECURITY WARNING: JWT_SECRET is not set; using an ephemeral random signing key for this process.');
+    }
     keys.jwtKey = secret ? new TextEncoder().encode(secret) : randomBytes(32);
   }
   return keys.jwtKey;

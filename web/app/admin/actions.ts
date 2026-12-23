@@ -20,7 +20,7 @@ export async function createStaff(_: AdminState, form: FormData): Promise<AdminS
   const staffId = String(form.get('staffId') ?? '').trim().toUpperCase();
   const name = String(form.get('name') ?? '').trim();
   const department = role === 'field_officer' ? String(form.get('department') ?? '') : null;
-  const wards = role === 'administrator' ? [] : form.getAll('wards').map(String);
+  const wards = role === 'administrator' ? [] : [...new Set(form.getAll('wards').map(String).filter(Boolean))];
   if (!ROLES.includes(role) || !/^[A-Z0-9]{3,16}$/.test(staffId) || !name || name.length > 100) return { error: 'invalid' };
   if (role !== 'administrator' && wards.length === 0) return { error: 'invalid' };
   if (role === 'field_officer' && !department) return { error: 'invalid' };

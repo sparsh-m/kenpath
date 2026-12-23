@@ -39,7 +39,8 @@ export function renewSession(token: string): Promise<Tokens | null> {
         FROM refresh_tokens r
         JOIN sessions s ON s.id = r.session_id
         JOIN users u ON u.id = s.user_id
-       WHERE r.token_hash = ${hash(token)} AND s.revoked_at IS NULL AND s.expires_at > now() AND u.active
+       WHERE r.token_hash = ${hash(token)} AND s.revoked_at IS NULL AND s.expires_at > now()
+         AND u.active AND NOT u.reset_required
          FOR UPDATE OF r, s`;
     if (!row) return null;
 

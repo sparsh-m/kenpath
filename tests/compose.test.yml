@@ -9,6 +9,7 @@ services:
       OPENROUTER_API_KEY: test-key
       OPENROUTER_URL: http://mock:8080
       DEADLINE_SWEEP_INTERVAL_MS: "1000"
+      TRUST_PROXY: "true"
     depends_on:
       mock: { condition: service_started }
   mock:

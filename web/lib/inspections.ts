@@ -4,7 +4,7 @@ import { SEVERITIES } from '@/lib/cases';
 import { db, transaction } from '@/lib/db';
 import { getI18n } from '@/lib/i18n';
 import { generateInspectionDraft, hasOpenRouterKey } from '@/lib/openrouter';
-import { MAX_PHOTOS, type Photo, readPhotoDataUrl, removePhotoFiles, writePhotos } from '@/lib/photos';
+import { MAX_PHOTOS, type Photo, readPhotoDataUrlSafe, removePhotoFiles, writePhotos } from '@/lib/photos';
 import {
   type CaptureMetaInput,
   inspectPhotoBuffer,
@@ -758,8 +758,12 @@ export async function runInspectionDraft(actor: Actor, caseId: string): Promise<
 
   try {
     const [complaintPhotos, inspectionPhotos] = await Promise.all([
-      Promise.all(complaintPhotoRows.map((p) => readPhotoDataUrl(p.id, p.content_type))),
-      Promise.all(inspectionPhotoRows.map((p) => readPhotoDataUrl(p.id, p.content_type))),
+      Promise.all(complaintPhotoRows.map((p) => readPhotoDataUrlSafe(p.id, p.content_type))).then((urls) =>
+        urls.filter((u): u is string => u !== null),
+      ),
+      Promise.all(inspectionPhotoRows.map((p) => readPhotoDataUrlSafe(p.id, p.content_type))).then((urls) =>
+        urls.filter((u): u is string => u !== null),
+      ),
     ]);
 
     const checklistForModel = checklist.map((item) => {

@@ -21,13 +21,11 @@ export function LocationPicker({ labels, byTapOnly = false }: { labels: Labels; 
     let marker: Marker | undefined;
     let gone = false;
     let found: Place | undefined;
-    let tapping = false;
     let showOnMap = () => {};
 
     // The phone's location and the map are independent: neither waits for the other.
     const byHand = () => {
       if (gone) return;
-      tapping = true;
       setStatus('tapMap');
     };
     // An officer registering someone else's complaint is not standing where the problem is.
@@ -68,6 +66,9 @@ export function LocationPicker({ labels, byTapOnly = false }: { labels: Labels; 
           layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
         },
       });
+      map.on('error', (ev) => {
+        if (!gone && !(ev as { sourceId?: string }).sourceId) setNoMap(true);
+      });
       const mark = (p: Place) => {
         marker ??= new maplibre.Marker().setLngLat([p.lng, p.lat]).addTo(map!);
         marker.setLngLat([p.lng, p.lat]);
@@ -78,7 +79,6 @@ export function LocationPicker({ labels, byTapOnly = false }: { labels: Labels; 
       };
       if (found) showOnMap();
       map.on('click', (e) => {
-        if (!tapping) return;
         const p = { lng: e.lngLat.lng, lat: e.lngLat.lat, accuracy: null };
         mark(p);
         setPlace(p);

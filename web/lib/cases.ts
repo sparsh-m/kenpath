@@ -190,6 +190,7 @@ type Locked = {
   ai_emergency: boolean;
   ai_other_agency: boolean;
   suggested_type: string | null;
+  type: string | null;
   suggested_deadline_urgent: boolean | null;
 };
 
@@ -199,7 +200,7 @@ function onCase<T>(actor: Actor, caseId: string, from: readonly string[], change
   return transaction(async (sql) => {
     const [c] = await sql<Locked[]>`
       SELECT tracking_number, status, ward::text AS ward, created_at, ai_emergency, ai_other_agency,
-             suggested_type::text AS suggested_type, suggested_deadline_urgent FROM complaints
+             suggested_type::text AS suggested_type, type::text AS type, suggested_deadline_urgent FROM complaints
        WHERE id = ${caseId} AND ward::text = ANY(${actor.wards.map((w) => w.code)}) FOR UPDATE`;
     return c && from.includes(c.status) ? change(sql, c) : fallback;
   });
@@ -246,7 +247,7 @@ export function assignCase(actor: Actor, caseId: string, a: Assignment, address:
         ...(c.suggested_deadline_urgent !== null && { suggested_deadline_urgent: c.suggested_deadline_urgent }),
       },
     });
-    return { ok: true, typeChanged: a.type !== c.suggested_type };
+    return { ok: true, typeChanged: a.type !== (c.type ?? c.suggested_type) };
   }, { ok: false, typeChanged: false });
 }
 

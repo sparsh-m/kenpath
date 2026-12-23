@@ -117,7 +117,7 @@ export default async function WardCasePage({ params }: { params: Promise<{ id: s
   const photoCheckLabelKeys = [
     'captureSourceCamera', 'captureSourceFile', 'captureDistanceMetres', 'c2paPresentTag',
     'exifDeviceLabel', 'photoFlag_reused_photo', 'photoFlag_location_mismatch',
-    'photoFlag_ai_or_edited_marker', 'photoFlag_c2pa_ai_claim', 'reusedFromLabel',
+    'photoFlag_ai_or_edited_marker', 'photoFlag_c2pa_ai_claim', 'reusedFromLabel', 'duplicateInBatch',
   ] as const;
   const photoCheckLabels = Object.fromEntries(photoCheckLabelKeys.map((k) => [k, t(k)])) as PhotoCheckLabels;
 

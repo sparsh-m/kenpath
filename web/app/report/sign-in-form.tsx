@@ -17,9 +17,11 @@ export function CitizenSignIn({ labels }: { labels: Labels }) {
       )}
       {state.phone ? (
         <>
-          <p role="status" className="rounded-md border border-amber-400 bg-amber-50 px-3 py-2">
-            {labels.demoCode} <strong className="text-lg">{state.code}</strong>
-          </p>
+          {state.code && (
+            <p role="status" className="rounded-md border border-amber-400 bg-amber-50 px-3 py-2">
+              {labels.demoCode} <strong className="text-lg">{state.code}</strong>
+            </p>
+          )}
           <input type="hidden" name="phone" value={state.phone} />
           <label className="block">
             {labels.codeLabel}

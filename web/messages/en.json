@@ -492,5 +492,11 @@
   "qaSqlRejected": "The generated SQL query was blocked by security validation (only single read-only SELECT queries over ward views are allowed).",
   "qaDbError": "The database refused or timed out on that query.",
   "qaOffNotice": "AI Q&A is currently off; use the quick ward reports above.",
-  "qaFailedNotice": "AI Q&A could not generate an answer right now. Try rephrasing or use the quick ward reports above."
+  "qaFailedNotice": "AI Q&A could not generate an answer right now. Try rephrasing or use the quick ward reports above.",
+  "actor_server": "System",
+  "actor_citizen": "Citizen",
+  "actor_unknown": "Unknown",
+  "duplicateInBatch": "duplicate in same upload",
+  "wardNavAriaLabel": "Ward Officer sections",
+  "submittingCompletion": "Submitting…"
 }

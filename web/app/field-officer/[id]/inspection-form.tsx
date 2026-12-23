@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useEffect, useState } from 'react';
+import { startTransition, useActionState, useEffect, useState, type FormEvent } from 'react';
 import { button, errorBox, field, plainButton } from '../../ui';
 import { inspect, returnToRouting, type InspectionFormState, type ReturnFormState } from '../actions';
 import { CameraCapture, type CameraCaptureLabels } from './camera-capture';
@@ -43,12 +43,25 @@ export function InspectionForm({
   const [confirmReplace, setConfirmReplace] = useState(false);
   const [appliedNotice, setAppliedNotice] = useState(false);
   const [resetSignal, setResetSignal] = useState(0);
+  const [syncSignal, setSyncSignal] = useState(0);
 
   useEffect(() => {
     if (state.saved) {
       setResetSignal((n) => n + 1);
+    } else if (state.error) {
+      setSyncSignal((n) => n + 1);
     }
   }, [state]);
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | HTMLInputElement | null;
+    const data = new FormData(event.currentTarget, submitter ?? undefined);
+    if (submitter?.name && !data.has(submitter.name)) {
+      data.append(submitter.name, submitter.value);
+    }
+    startTransition(() => action(data));
+  }
 
   const aiGaps = state.aiRan ? (state.aiGaps ?? []) : initialAi.gaps;
   const aiDraft = state.aiRan ? (state.aiDraft ?? initialAi.draft) : initialAi.draft;
@@ -74,7 +87,7 @@ export function InspectionForm({
   }
 
   return (
-    <form action={action} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+    <form action={action} onSubmit={handleSubmit} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
       <input type="hidden" name="id" value={caseId} />
       <input type="hidden" name="checklistCount" value={checklist.length} />
 
@@ -129,6 +142,7 @@ export function InspectionForm({
         <CameraCapture
           maxPhotos={3 - existingPhotosCount}
           resetSignal={resetSignal}
+          syncSignal={syncSignal}
           labels={{
             inputLabel: `${labels.inspectionPhotos} (${existingPhotosCount}/3)`,
             openCamera: labels.openCamera,

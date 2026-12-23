@@ -83,14 +83,14 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
 
   const completionLabelKeys = [
     'completionHeading', 'completionPhotosInput', 'completionNoteOptional', 'aiCompletionHookNotice',
-    'submitCompletion', 'caseInvalid', 'needPhoto', 'needCompletionPhoto', 'tooManyPhotos',
+    'submitCompletion', 'submittingCompletion', 'caseInvalid', 'needPhoto', 'needCompletionPhoto', 'tooManyPhotos',
     ...cameraLabelKeys,
   ] as const;
 
   const photoCheckLabelKeys = [
     'captureSourceCamera', 'captureSourceFile', 'captureDistanceMetres', 'c2paPresentTag',
     'exifDeviceLabel', 'photoFlag_reused_photo', 'photoFlag_location_mismatch',
-    'photoFlag_ai_or_edited_marker', 'photoFlag_c2pa_ai_claim', 'reusedFromLabel',
+    'photoFlag_ai_or_edited_marker', 'photoFlag_c2pa_ai_claim', 'reusedFromLabel', 'duplicateInBatch',
   ] as const;
   const photoCheckLabels = Object.fromEntries(photoCheckLabelKeys.map((k) => [k, t(k)])) as PhotoCheckLabels;
 

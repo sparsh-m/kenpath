@@ -44,7 +44,10 @@ export function checkPassword(staffId: string, password: string, address: string
     // What was typed as an unknown ID is not kept: it may be a password typed in the wrong box.
     const actor = user ? { id: user.id, staffId } : null;
     await record(sql, { actor, action: user && !user.usable ? 'sign_in_refused' : 'wrong_password', address });
-    if (blocked) await record(sql, { actor, action: 'account_blocked', target: staffId, address });
+    if (blocked) {
+      await sql`UPDATE sessions SET revoked_at = now() WHERE user_id = ${user.id} AND revoked_at IS NULL`;
+      await record(sql, { actor, action: 'account_blocked', target: staffId, address });
+    }
     return { ok: false, reason: 'wrong' };
   });
 }

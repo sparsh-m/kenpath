@@ -17,7 +17,7 @@ def refused(user, sql):
     result = subprocess.run(['docker', 'compose', 'exec', '-T', 'db', 'psql', '-U', user, '-d', 'wardpravah',
                              '-v', 'ON_ERROR_STOP=1', '-c', sql], capture_output=True, text=True)
     return result.returncode != 0 and any(
-        why in result.stderr for why in ['permission denied', 'cannot be changed', 'must be owner'])
+        why in result.stderr for why in ['permission denied', 'cannot be changed', 'must be owner', 'read-only transaction'])
 
 
 def audit_checks(admin):
@@ -58,7 +58,7 @@ def audit_checks(admin):
 
 
 def cleanup():
-    psql("DELETE FROM users WHERE staff_id LIKE 'TEST%'; DELETE FROM sign_in_failures WHERE address LIKE 'test-%'")
+    psql("DELETE FROM users WHERE staff_id LIKE 'TEST%'; DELETE FROM sign_in_failures WHERE address LIKE 'test-%' OR address LIKE '2001:db8:%'")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -71,7 +71,8 @@ class Browser:
 
     def __init__(self, address=None):
         self.cookies = {'lang': 'en'}
-        self.address = address or f'test-{uuid.uuid4().hex[:8]}'
+        h = uuid.uuid4().hex
+        self.address = address or f'2001:db8::{h[:4]}:{h[4:8]}'
         self.set_cookie_headers = []
         self.opener = urllib.request.build_opener(NoRedirect)
 
@@ -192,9 +193,15 @@ def main():
     c = Browser()
     for _ in range(5):
         c.sign_in('TESTFO', 'wrong')
+    check(redirects_to(b.get('/field-officer'), '/sign-in'), 'D90: 5th wrong password lockout revokes active sessions immediately')
     page = c.sign_in('TESTFO', 'officer-password-1')[2]
     check(not signed_in(c) and 'ask the administrator' in page, 'after five wrong tries the right password is refused')
     check('Password reset needed' in admin.get('/admin')[2], 'administrator sees that a reset is needed')
+
+    spoofed = Browser(address='not-an-ip-spoof')
+    spoofed.sign_in('TESTNOBODY', 'wrong')
+    check(psql("SELECT address FROM audit_log WHERE action = 'wrong_password' ORDER BY id DESC LIMIT 1") == 'unknown',
+          'D90: invalid X-Forwarded-For value is sanitized to unknown')
 
     officer_id = psql("SELECT id FROM users WHERE staff_id='TESTFO'")
     update = admin.form('/admin', f'value="{officer_id}"')

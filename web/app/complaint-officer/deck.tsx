@@ -119,8 +119,10 @@ export function Deck({
         ref={track}
         onScroll={(e) => {
           const el = e.currentTarget;
-          const card = el.firstElementChild as HTMLElement;
-          setAt(Math.round(el.scrollLeft / (card.offsetWidth + 12)));
+          const card = el.firstElementChild as HTMLElement | null;
+          if (card && card.offsetWidth > 0) {
+            setAt(Math.round(el.scrollLeft / (card.offsetWidth + 12)));
+          }
         }}
         className="mt-3 flex snap-x snap-mandatory items-start gap-3 overflow-x-auto pb-4"
       >
@@ -427,7 +429,7 @@ function AssignForm({ card, form, labels, lists }: { card: Card; form: NonNullab
           )}
         </span>
       </label>
-      <button disabled={pending} className={`${button} w-full`}>
+      <button disabled={pending || !officer} className={`${button} w-full disabled:opacity-50`}>
         {labels.assign}
       </button>
     </form>

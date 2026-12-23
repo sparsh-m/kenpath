@@ -4,9 +4,11 @@ export type WardNavSection = 'cases' | 'spots' | 'ask';
 
 export function WardNav({
   active,
+  ariaLabel,
   labels,
 }: {
   active: WardNavSection;
+  ariaLabel: string;
   labels: Record<WardNavSection, string>;
 }) {
   const items: Array<{ key: WardNavSection; href: string }> = [
@@ -15,7 +17,7 @@ export function WardNav({
     { key: 'ask', href: '/ward-officer/ask' },
   ];
   return (
-    <nav aria-label="Ward Officer sections" className="mt-3 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+    <nav aria-label={ariaLabel} className="mt-3 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
       {items.map((item) => (
         <Link
           key={item.key}

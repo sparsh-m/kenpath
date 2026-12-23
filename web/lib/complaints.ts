@@ -4,7 +4,7 @@ import { db, transaction } from '@/lib/db';
 import { analyzeFlags } from '@/lib/flags';
 import { suggestType } from '@/lib/jev';
 import { containsDevanagari, hasOpenRouterKey, translateToEnglish } from '@/lib/openrouter';
-import { MAX_PHOTO_BYTES, MAX_PHOTOS, type Photo, readPhotoDataUrl, removePhotoFiles, toPhoto, writePhotos } from '@/lib/photos';
+import { MAX_PHOTO_BYTES, MAX_PHOTOS, type Photo, readPhotoDataUrlSafe, removePhotoFiles, toPhoto, writePhotos } from '@/lib/photos';
 import { matchComplaintRules } from '@/lib/rules';
 
 export { MAX_PHOTO_BYTES, MAX_PHOTOS, toPhoto, type Photo };
@@ -89,7 +89,8 @@ export async function addSuggestion(complaintId: string) {
       SELECT id, content_type FROM complaint_photos
        WHERE complaint_id = ${complaintId} AND kind = 'complaint'
        ORDER BY created_at, id`;
-    const photos = await Promise.all(rows.map((p) => readPhotoDataUrl(p.id, p.content_type)));
+    const photos = (await Promise.all(rows.map((p) => readPhotoDataUrlSafe(p.id, p.content_type))))
+      .filter((url): url is string => url !== null);
     const types = await sql<{ code: string; name: string; category: string }[]>`
       SELECT t.code, t.name, c.name AS category FROM complaint_types t JOIN categories c ON c.code = t.category ORDER BY t.code`;
 

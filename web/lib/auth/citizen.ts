@@ -33,19 +33,24 @@ export async function createCode(phone: string) {
   return rows.length ? code : null;
 }
 
+export type RedeemResult = { ok: true; userId: string } | { ok: false; dead: boolean };
+
 /** Uses up the code and returns the citizen's user id, creating the account the first time. */
-export function redeemCode(phone: string, code: string) {
-  return transaction(async (sql): Promise<string | null> => {
-    const [row] = await sql<{ code_hash: Buffer }[]>`
+export function redeemCode(phone: string, code: string): Promise<RedeemResult> {
+  return transaction(async (sql): Promise<RedeemResult> => {
+    const [row] = await sql<{ code_hash: Buffer; attempts: number }[]>`
       UPDATE otp_codes SET attempts = attempts + 1
        WHERE phone = ${phone} AND expires_at > now() AND attempts < ${MAX_TRIES}
-      RETURNING code_hash`;
-    if (!row || !timingSafeEqual(row.code_hash, hash(phone, code))) return null;
+      RETURNING code_hash, attempts`;
+    if (!row) return { ok: false, dead: true };
+    if (!timingSafeEqual(row.code_hash, hash(phone, code))) {
+      return { ok: false, dead: row.attempts >= MAX_TRIES };
+    }
     await sql`DELETE FROM otp_codes WHERE phone = ${phone}`;
     await sql`INSERT INTO users (role, whatsapp_number) VALUES ('citizen', ${phone}) ON CONFLICT (whatsapp_number) DO NOTHING`;
     const [user] = await sql<{ id: string }[]>`
       SELECT id FROM users WHERE whatsapp_number = ${phone} AND role = 'citizen' AND active`;
-    return user?.id ?? null;
+    return user?.id ? { ok: true, userId: user.id } : { ok: false, dead: true };
   });
 }
 

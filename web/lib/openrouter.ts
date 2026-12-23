@@ -3,7 +3,7 @@
 export const EMBEDDING_DIM = 1536;
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
 const DEFAULT_EMBEDDING_MODEL = 'openai/text-embedding-3-small';
-const DEFAULT_FLAG_MODEL = 'google/gemini-2.5-flash';
+const DEFAULT_FLAG_MODEL = 'google/gemini-3.8-flash';
 const DEFAULT_TRANSLATE_MODEL = DEFAULT_FLAG_MODEL;
 const DEFAULT_TIMEOUT_MS = 20_000;
 

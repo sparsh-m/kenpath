@@ -21,6 +21,7 @@ export function toPhoto(data: Buffer): Photo | null {
 export async function parsePhotoUploads(form: FormData, field = 'photos', max = MAX_PHOTOS): Promise<Photo[] | null> {
   const files = form.getAll(field).filter((f): f is File => f instanceof File && f.size > 0);
   if (files.length > max) return null;
+  if (files.some((f) => f.size > MAX_PHOTO_BYTES)) return null;
   const parsed = await Promise.all(files.map(async (f) => toPhoto(Buffer.from(await f.arrayBuffer()))));
   return parsed.some((p) => !p) ? null : (parsed as Photo[]);
 }
@@ -42,6 +43,15 @@ export async function removePhotoFiles(idsOrPaths: string[], areIds = false) {
 export async function readPhotoDataUrl(id: string, contentType: string) {
   const bytes = await readFile(`${uploadDir()}/${id}`);
   return `data:${contentType};base64,${bytes.toString('base64')}`;
+}
+
+export async function readPhotoDataUrlSafe(id: string, contentType: string): Promise<string | null> {
+  try {
+    return await readPhotoDataUrl(id, contentType);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+    throw err;
+  }
 }
 
 export function photoToDataUrl(photo: Pick<Photo, 'type' | 'data'>) {

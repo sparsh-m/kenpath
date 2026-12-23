@@ -10,7 +10,8 @@ export type PhotoCheckLabels = Record<
   | 'photoFlag_location_mismatch'
   | 'photoFlag_ai_or_edited_marker'
   | 'photoFlag_c2pa_ai_claim'
-  | 'reusedFromLabel',
+  | 'reusedFromLabel'
+  | 'duplicateInBatch',
   string
 >;
 
@@ -65,11 +66,15 @@ export function PhotoAuthenticityMeta({
           {flags.map((f, idx) => {
             const key = `photoFlag_${f.code}` as keyof PhotoCheckLabels;
             const label = labels[key] ?? f.code;
+            const detailText =
+              f.code === 'reused_photo' && f.detail === 'duplicate_in_batch'
+                ? labels.duplicateInBatch
+                : f.detail;
             const extra =
               f.code === 'reused_photo' && photo.reused_from_tracking
                 ? ` (${labels.reusedFromLabel}: ${photo.reused_from_tracking})`
-                : f.detail
-                  ? ` (${f.detail})`
+                : detailText
+                  ? ` (${detailText})`
                   : '';
             return (
               <li

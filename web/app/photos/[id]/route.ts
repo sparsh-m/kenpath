@@ -26,8 +26,13 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
        WHERE p.id = ${id} AND c.ward::text = ANY(${wards})`;
   }
   if (!photo) return notFound;
-  const data = await readFile(`${uploadDir()}/${id}`);
-  return new Response(data, {
-    headers: { 'Content-Type': photo.content_type, 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' },
-  });
+  try {
+    const data = await readFile(`${uploadDir()}/${id}`);
+    return new Response(data, {
+      headers: { 'Content-Type': photo.content_type, 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' },
+    });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return notFound;
+    throw err;
+  }
 }
