@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import { clientAddress, requireRole } from '@/lib/auth/staff';
 import { getI18n } from '@/lib/i18n';
 import { overrideCasePriority, type PriorityFormState } from '@/lib/priority';
+import { askWardQuestion, QA_PRESETS, runQaPreset, type QaPreset, type QaResult } from '@/lib/qa';
 import { handleRuleFormAction, type RuleFormState } from '@/lib/rules';
 import {
   acceptWardCompletion,
@@ -191,4 +192,21 @@ export async function returnCompletion(_: WardFormState, form: FormData): Promis
   revalidatePath('/field-officer');
   revalidatePath(`/field-officer/${caseId}`);
   redirect(`/ward-officer?tab=completions&compReturned=${res.trackingNumber}`);
+}
+
+export type QaFormState = {
+  result?: QaResult;
+};
+
+export async function askQuestion(_: QaFormState, form: FormData): Promise<QaFormState> {
+  const staff = await requireRole('ward_officer');
+  const { lang } = await getI18n();
+  const address = await clientAddress();
+  const presetRaw = text(form, 'preset');
+  if (presetRaw && (QA_PRESETS as readonly string[]).includes(presetRaw)) {
+    const result = await runQaPreset(staff, presetRaw as QaPreset, lang, address);
+    return { result };
+  }
+  const result = await askWardQuestion(staff, text(form, 'question'), lang, address);
+  return { result };
 }

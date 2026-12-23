@@ -7,6 +7,7 @@ import { formatPriorityBadge } from '@/lib/priority';
 import { countWardCases, listWardCases, WARD_TABS, type WardTab } from '@/lib/ward';
 import { PriorityFacts } from '../priority-panel';
 import { button } from '../ui';
+import { WardNav } from './ward-nav';
 
 const TAB_LABELS = {
   review: 'tabToReview',
@@ -78,6 +79,11 @@ export default async function WardOfficer({
       <p className="text-sm text-slate-600">
         {t('yourWards')}: {staff.wards.map((w) => wardName.get(w.code) ?? w.name).join(', ')}
       </p>
+
+      <WardNav
+        active="cases"
+        labels={{ cases: t('wardNavCases'), spots: t('wardNavSpots'), ask: t('wardNavAsk') }}
+      />
 
       {banners.map((b) => (
         <p key={`${b.text}-${b.key}`} role="status" className={`mt-2 rounded-md border px-3 py-2 ${b.cls}`}>

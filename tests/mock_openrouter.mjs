@@ -290,6 +290,68 @@ createServer(async (req, res) => {
       });
     }
 
+    if (response_format?.json_schema?.name === 'qa_sql') {
+      const qLine = (text.match(/Question:\s*(.*)/) || [])[1] || text;
+      if (qLine.includes('FAIL_QA_SQL')) {
+        return send(502, { error: { code: 502, message: 'qa sql generation failed' } });
+      }
+      let sql = `SELECT count(*)::int AS pending_count, count(*) FILTER (WHERE overdue)::int AS overdue_count FROM qa_complaints WHERE is_pending`;
+      if (qLine.includes('SNEAK_WARD')) {
+        sql = `SELECT id, tracking_number, ward::text AS ward FROM qa_complaints WHERE ward::text = 'G/N' ORDER BY id`;
+      } else if (qLine.includes('SNEAK_USERS')) {
+        sql = `SELECT staff_id, password_hash FROM users`;
+      } else if (qLine.includes('SNEAK_PHONE')) {
+        sql = `SELECT tracking_number, caller_phone FROM complaints`;
+      } else if (qLine.includes('SNEAK_WRITE')) {
+        sql = `DELETE FROM complaints`;
+      } else if (qLine.includes('SNEAK_MULTI')) {
+        sql = `SELECT 1 AS n; SELECT 2 AS n`;
+      } else if (qLine.includes('SNEAK_SLEEP')) {
+        sql = `SELECT pg_sleep(5)`;
+      } else if (qLine.includes('SNEAK_MANY')) {
+        sql = `SELECT gs AS n FROM generate_series(1, 150) AS gs`;
+      } else if (qLine.includes('खात्यानुसार') || qLine.includes('department')) {
+        sql = `SELECT coalesce(department::text, 'unassigned') AS department, count(*)::int AS pending_count FROM qa_complaints WHERE is_pending GROUP BY department ORDER BY pending_count DESC, department ASC`;
+      } else if (qLine.includes('उशीर') || qLine.includes('मुदत') || qLine.includes('overdue')) {
+        sql = `SELECT tracking_number, ward::text AS ward, status::text AS status FROM qa_complaints WHERE is_pending AND overdue ORDER BY created_at ASC`;
+      }
+      return send(200, {
+        model: 'mock/qa-model',
+        choices: [{ message: { role: 'assistant', content: JSON.stringify({ sql }) } }],
+      });
+    }
+
+    if (response_format?.json_schema?.name === 'qa_answer') {
+      if (text.includes('FAIL_QA_ANSWER')) {
+        return send(502, { error: { code: 502, message: 'qa answer generation failed' } });
+      }
+      const rowsMatch = text.match(/Returned rows \((\d+)\):\s*(\[.*\])/s);
+      const count = rowsMatch ? Number(rowsMatch[1]) : 0;
+      let rows = [];
+      try {
+        rows = rowsMatch ? JSON.parse(rowsMatch[2]) : [];
+      } catch {
+        rows = [];
+      }
+      const isEnglish = text.includes('Question:') && text.includes('EN_ANSWER');
+      let answer;
+      if (count === 0) {
+        answer = isEnglish ? 'No matching records found in your ward.' : 'तुमच्या विभागात या निकषाशी जुळणारी प्रकरणे आढळली नाहीत.';
+      } else if (rows[0] && 'pending_count' in rows[0] && 'overdue_count' in rows[0]) {
+        answer = isEnglish
+          ? `There are ${rows[0].pending_count} pending cases (${rows[0].overdue_count} overdue).`
+          : `तुमच्या विभागात एकूण ${rows[0].pending_count} प्रलंबित प्रकरणे आहेत आणि त्यापैकी ${rows[0].overdue_count} मुदत उलटलेली आहेत.`;
+      } else {
+        answer = isEnglish
+          ? `Found ${count} matching row(s) in your ward.`
+          : `तुमच्या विभागातील ${count} नोंदी मोजण्यात आल्या आहेत.`;
+      }
+      return send(200, {
+        model: 'mock/qa-model',
+        choices: [{ message: { role: 'assistant', content: JSON.stringify({ answer }) } }],
+      });
+    }
+
     if (text.includes('FAIL_FLAGS')) return send(502, { error: { code: 502, message: 'flag check failed' } });
 
     const upper = text.toUpperCase();

@@ -26,6 +26,7 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:-localdev}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:-localdevapp}
       AUDITOR_DB_PASSWORD: ${AUDITOR_DB_PASSWORD:-localdevauditor}
+      QA_DB_PASSWORD: ${QA_DB_PASSWORD:-localdevqa}
     volumes: ["./db/set_passwords.sql:/set_passwords.sql:ro"]
     command: ["psql", "-h", "db", "-U", "postgres", "-d", "wardpravah", "-v", "ON_ERROR_STOP=1", "-q", "-f", "/set_passwords.sql"]
     depends_on:
@@ -35,6 +36,7 @@ services:
     environment:
       DATABASE_URL: postgres://wardpravah_app:${APP_DB_PASSWORD:-localdevapp}@db:5432/wardpravah
       AUDITOR_DATABASE_URL: postgres://auditor:${AUDITOR_DB_PASSWORD:-localdevauditor}@db:5432/wardpravah
+      QA_DATABASE_URL: postgres://wardpravah_qa:${QA_DB_PASSWORD:-localdevqa}@db:5432/wardpravah
       JWT_SECRET: ${JWT_SECRET:-}  # if empty, a random one is made at each start
       COOKIE_SECURE: ${COOKIE_SECURE:-false}  # set to true when served over HTTPS
       CITIZEN_DEMO_CODE: ${CITIZEN_DEMO_CODE:-true}  # shows the sign-in code on screen; demonstration only

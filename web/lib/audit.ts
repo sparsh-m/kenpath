@@ -14,7 +14,8 @@ export type AuditAction =
   | 'priority_overridden'
   | 'rule_accepted'
   | 'rule_removed'
-  | 'rule_attached';
+  | 'rule_attached'
+  | 'ward_question_asked';
 
 export type AuditEntry = {
   actor: { id: string | null; staffId: string } | 'server' | null;
