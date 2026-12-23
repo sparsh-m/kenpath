@@ -224,6 +224,186 @@ try {
                 ${createHash('sha256').update(compPhoto).digest()}, 'completion', ${comp.id}, ${closed.officer_id})`;
     }
   }
+  const [{ closedCount }] = await sql`SELECT count(*)::int AS "closedCount" FROM complaints WHERE status = 'closed'`;
+  if (closedCount < 1000) {
+    // 52-week citywide growth dataset (all 26 wards, all 10 categories) for the weekly stacked tracker.
+    const typeList = [
+      { code: 'pothole', cat: 'roads', desc: 'रस्त्यावरील खड्डा बुजवला आहे.' },
+      { code: 'garbage_not_lifted', cat: 'garbage', desc: 'कचरा उचलून परिसर स्वच्छ केला.' },
+      { code: 'drain_blocked', cat: 'drains', desc: 'गटार साफ करून पाण्याचा निचरा सुरू केला.' },
+      { code: 'water_shortage', cat: 'water', desc: 'पाणीपुरवठा सुरळीत करण्यात आला.' },
+      { code: 'light_not_working', cat: 'streetlights', desc: 'पथदिवा पुन्हा सुरू करण्यात आला.' },
+      { code: 'encroachment', cat: 'encroachment', desc: 'अतिक्रमण हटवून पदपथ मोकळा केला.' },
+      { code: 'mosquitoes_rats', cat: 'health_pests', desc: 'कीटकनाशक फवारणी व धुरीकरण पूर्ण.' },
+      { code: 'tree_trimming', cat: 'trees_gardens', desc: 'धोकादायक फांद्या छाटण्यात आल्या.' },
+      { code: 'public_toilet', cat: 'toilets', desc: 'सार्वजनिक स्वच्छतागृहाची दुरुस्ती व स्वच्छता पूर्ण.' },
+      { code: 'hawkers', cat: 'licence_nuisance', desc: 'अनधिकृत फेरीवाले हटवून रस्ता मोकळा केला.' },
+    ];
+
+    const metaRows = await sql`
+      SELECT DISTINCT ON (t.code)
+             t.code::text AS code,
+             t.department::text AS department,
+             cat.checklist,
+             t.deadline_hours,
+             u.id AS officer_id
+        FROM complaint_types t
+        JOIN categories cat ON cat.code = t.category
+        JOIN users u ON u.role = 'field_officer' AND u.department = t.department
+       WHERE t.code::text = ANY(${typeList.map((t) => t.code)})
+       ORDER BY t.code, u.id`;
+    const metaByCode = new Map(metaRows.map((r) => [r.code, r]));
+
+    // Ensure 20 demo citizen accounts exist.
+    const citizenIds = [];
+    for (let i = 0; i < 20; i++) {
+      const phone = `+9190000000${String(i).padStart(2, '0')}`;
+      const [c] = await sql`
+        INSERT INTO users (role, whatsapp_number) VALUES ('citizen', ${phone})
+        ON CONFLICT (whatsapp_number) DO UPDATE SET whatsapp_number = excluded.whatsapp_number
+        RETURNING id`;
+      citizenIds.push(c.id);
+    }
+
+    // Pre-generate 32 random points per ward across all 26 wards so bulk inserts stay fast.
+    const wardPoints = await sql`
+      SELECT w.code::text AS ward, ST_X(p.geom) AS lng, ST_Y(p.geom) AS lat
+        FROM wards w, LATERAL ST_Dump(ST_GeneratePoints(w.boundary, 32, (abs(hashtext(w.code::text)) % 100000) + 1)) p
+       ORDER BY w.code`;
+
+    // Deterministic pseudo-random helper so seeds are reproducible.
+    let rng = 133791;
+    const rand = () => {
+      rng = (rng * 1664525 + 1013904223) >>> 0;
+      return rng / 0xffffffff;
+    };
+
+    const records = [];
+    const totalWeeks = 52;
+    for (let weeksAgo = totalWeeks - 1; weeksAgo >= 0; weeksAgo--) {
+      const t = (totalWeeks - 1 - weeksAgo) / (totalWeeks - 1); // 0 -> 1 over the year
+      const isCurrentWeek = weeksAgo === 0;
+      // Exponential-like civic rollout curve with realistic weekly variance.
+      const baseVolume = 10 + 240 * Math.pow(t, 2.35);
+      const jitter = 0.8 + rand() * 0.42;
+      const seasonalDip = weeksAgo === 2 || weeksAgo === 14 || weeksAgo === 28 ? 0.78 : 1;
+      const spike = weeksAgo === 1 ? 1.18 : weeksAgo === 6 ? 1.14 : 1;
+      const weekTotal = Math.max(
+        6,
+        Math.round(baseVolume * jitter * seasonalDip * spike * (isCurrentWeek ? 0.62 : 1)),
+      );
+
+      // Category weights shift across the year (monsoon drains/roads surge, late-year waste/water/lights scale up).
+      const monsoon = Math.exp(-Math.pow((t - 0.52) / 0.16, 2));
+      const late = Math.max(0, (t - 0.45) / 0.55);
+      const weights = [
+        { code: 'pothole', w: 2.8 + monsoon * 2.2 + late * 1.4 },
+        { code: 'garbage_not_lifted', w: 1.6 + late * 4.5 },
+        { code: 'drain_blocked', w: 1.2 + monsoon * 3.1 + late * 0.8 },
+        { code: 'water_shortage', w: 0.9 + late * 2.4 + (t > 0.25 && t < 0.45 ? 1.1 : 0) },
+        { code: 'light_not_working', w: 0.4 + late * 1.9 },
+        { code: 'encroachment', w: 0.35 + late * 1.1 },
+        { code: 'mosquitoes_rats', w: 0.25 + monsoon * 1.8 + late * 0.6 },
+        { code: 'tree_trimming', w: 0.25 + monsoon * 1.2 + late * 0.5 },
+        { code: 'public_toilet', w: 0.2 + late * 0.85 },
+        { code: 'hawkers', w: 0.15 + late * 0.7 },
+      ].filter((w) => metaByCode.has(w.code));
+      const wSum = weights.reduce((acc, item) => acc + item.w, 0);
+
+      for (let k = 0; k < weekTotal; k++) {
+        let r = rand() * wSum;
+        let picked = weights[0].code;
+        for (const item of weights) {
+          r -= item.w;
+          if (r <= 0) {
+            picked = item.code;
+            break;
+          }
+        }
+        const meta = metaByCode.get(picked);
+        const typeObj = typeList.find((x) => x.code === picked);
+        const pt = wardPoints[Math.floor(rand() * wardPoints.length)];
+        const dayOffset = isCurrentWeek ? Math.floor(rand() * 3) : Math.floor(rand() * 7);
+        const hourOffset = Math.floor(rand() * 18) + 2;
+        const citizenId = citizenIds[Math.floor(rand() * citizenIds.length)];
+        records.push({
+          citizen_id: citizenId,
+          description: typeObj?.desc ?? 'तक्रार सोडवली आहे.',
+          lng: pt.lng,
+          lat: pt.lat,
+          ward: pt.ward,
+          type: picked,
+          department: meta.department,
+          severity: rand() < 0.22 ? 'high' : rand() < 0.72 ? 'medium' : 'low',
+          officer_id: meta.officer_id,
+          checklist: meta.checklist,
+          urgency: Number((0.2 + rand() * 0.75).toFixed(2)),
+          weeks_ago: weeksAgo,
+          day_offset: dayOffset,
+          hour_offset: hourOffset,
+          deadline_hours: meta.deadline_hours,
+        });
+      }
+    }
+
+    // Batch insert via unnest/jsonb_to_recordset for fast, clean seeding.
+    const BATCH = 500;
+    let added = 0;
+    for (let i = 0; i < records.length; i += BATCH) {
+      const slice = records.slice(i, i + BATCH);
+      await sql`
+        INSERT INTO complaints (
+          tracking_number, citizen_id, status, description, location, ward,
+          type, department, severity, officer_id, checklist,
+          suggestion, urgency, urgency_model,
+          created_at, assigned_at, deadline_at, closed_at
+        )
+        SELECT
+          'WP-' || to_char(ts.closed_ts, 'YYYY') || '-' || lpad(nextval('tracking_numbers')::text, 6, '0'),
+          r.citizen_id,
+          'closed',
+          r.description,
+          ST_SetSRID(ST_Point(r.lng, r.lat), 4326),
+          r.ward::ward_code,
+          r.type::complaint_type_code,
+          r.department::department_code,
+          r.severity::severity,
+          r.officer_id,
+          ARRAY(SELECT jsonb_array_elements_text(r.checklist)),
+          'off',
+          r.urgency,
+          'demo',
+          ts.closed_ts - make_interval(hours => r.hour_offset + 8),
+          ts.closed_ts - make_interval(hours => r.hour_offset + 4),
+          ts.closed_ts - make_interval(hours => r.hour_offset + 8) + make_interval(hours => r.deadline_hours),
+          ts.closed_ts
+        FROM jsonb_to_recordset(${sql.json(slice)}) AS r(
+          citizen_id bigint,
+          description text,
+          lng double precision,
+          lat double precision,
+          ward text,
+          type text,
+          department text,
+          severity text,
+          officer_id bigint,
+          checklist jsonb,
+          urgency real,
+          weeks_ago integer,
+          day_offset integer,
+          hour_offset integer,
+          deadline_hours integer
+        )
+        CROSS JOIN LATERAL (
+          SELECT LEAST(
+            now() - interval '15 minutes',
+            date_trunc('week', now()) - make_interval(weeks => r.weeks_ago) + make_interval(days => r.day_offset, hours => r.hour_offset)
+          ) AS closed_ts
+        ) AS ts`;
+      added += slice.length;
+    }
+    console.log(`Added ${added} solved demo complaints across ${totalWeeks} weeks and 26 wards.`);
+  }
   console.log(`Demo staff are present; their password is ${PASSWORD}.`);
 } finally {
   await sql.end();

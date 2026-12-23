@@ -11,12 +11,14 @@ export default async function Register() {
     'locationFound', 'locationChosen', 'noMap', 'noLocation'] as const;
 
   return (
-    <>
-      <Link href="/complaint-officer" prefetch={false} className="underline">
+    <div className="mx-auto max-w-2xl space-y-4">
+      <Link href="/complaint-officer" prefetch={false} className="inline-flex min-h-9 items-center text-sm font-medium text-slate-700 underline underline-offset-4 hover:text-slate-900">
         {t('back')}
       </Link>
-      <h1 className="mt-2 text-2xl font-bold">{t('registerComplaint')}</h1>
-      <RegisterForm labels={{ ...(Object.fromEntries(keys.map((k) => [k, t(k)])) as Record<(typeof keys)[number], string>), tapMap: t('markOnMap') }} />
-    </>
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t('registerComplaint')}</h1>
+        <RegisterForm labels={{ ...(Object.fromEntries(keys.map((k) => [k, t(k)])) as Record<(typeof keys)[number], string>), tapMap: t('markOnMap') }} />
+      </div>
+    </div>
   );
 }

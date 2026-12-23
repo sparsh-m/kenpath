@@ -5,6 +5,7 @@ import { getCitizen } from '@/lib/auth/citizen';
 import { getStaff } from '@/lib/auth/staff';
 import { getI18n } from '@/lib/i18n';
 import { setLanguage, signOut } from './actions';
+import { LanguageToggle } from './language-toggle';
 import './globals.css';
 
 // Downloaded when the app is built and then served by the app itself.
@@ -22,64 +23,62 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
   return (
     <html lang={lang} className={font.variable}>
-      <body className="min-h-screen bg-slate-50 font-sans text-slate-900 antialiased">
+      <body className="flex min-h-screen flex-col bg-slate-50 font-sans text-slate-900 antialiased">
         <header className="border-b border-slate-200 bg-white">
-          <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-3">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
             <div>
-              <p className="text-lg font-bold">{t('appName')}</p>
-              <p className="text-sm text-slate-600">{t('tagline')}</p>
+              <Link href="/" prefetch={false} className="text-lg font-bold tracking-tight text-slate-900">
+                {t('appName')}
+              </Link>
+              <p className="text-xs text-slate-600 sm:text-sm">{t('tagline')}</p>
             </div>
-            <form action={setLanguage} aria-label={t('language')} className="flex shrink-0 gap-1">
-              {([['mr', 'मराठी'], ['en', 'EN']] as const).map(([code, label]) => (
-                <button
-                  key={code}
-                  name="lang"
-                  value={code}
-                  lang={code}
-                  aria-pressed={lang === code}
-                  className="min-h-11 min-w-14 rounded-md border border-slate-300 px-3 aria-pressed:border-slate-900 aria-pressed:bg-slate-900 aria-pressed:text-white"
-                >
-                  {label}
-                </button>
-              ))}
-            </form>
+            <LanguageToggle lang={lang} label={t('language')} />
           </div>
-          <nav className="mx-auto flex max-w-3xl flex-wrap items-center justify-end gap-x-4 px-4 pb-2 text-sm">
-            {staff ? (
-              <>
-                <span>
-                  {staff.name} · {staff.staffId}
-                </span>
-                <Link href="/change-password" prefetch={false} className="underline">
-                  {t('changePassword')}
-                </Link>
-                <form action={signOut}>
-                  <button className="min-h-8 underline">{t('signOut')}</button>
-                </form>
-              </>
-            ) : (
-              <>
-                <Link href="/report" prefetch={false} className="min-h-8 underline">
-                  {t('reportProblem')}
-                </Link>
-                {citizen ? (
+          {(staff || citizen) && (
+            <nav className="border-t border-slate-100 bg-slate-50/70">
+              <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-end gap-x-4 gap-y-1 px-4 py-1 text-xs text-slate-700 sm:text-sm">
+                {staff ? (
                   <>
-                    <span>{citizen.phone}</span>
+                    <span className="inline-flex min-h-9 items-center font-medium text-slate-700">
+                      {staff.name} · {staff.staffId}
+                    </span>
+                    <Link href="/change-password" prefetch={false} className="inline-flex min-h-9 items-center hover:text-slate-900 hover:underline">
+                      {t('changePassword')}
+                    </Link>
                     <form action={signOut}>
-                      <button className="min-h-8 underline">{t('signOut')}</button>
+                      <button className="inline-flex min-h-9 items-center hover:text-slate-900 hover:underline">{t('signOut')}</button>
                     </form>
                   </>
                 ) : (
-                  <Link href="/sign-in" prefetch={false} className="min-h-8 underline">
-                    {t('staffSignIn')}
-                  </Link>
+                  <>
+                    <Link href="/report" prefetch={false} className="inline-flex min-h-9 items-center hover:text-slate-900 hover:underline">
+                      {t('reportProblem')}
+                    </Link>
+                    <span className="inline-flex min-h-9 items-center font-medium text-slate-700">{citizen!.phone}</span>
+                    <form action={signOut}>
+                      <button className="inline-flex min-h-9 items-center hover:text-slate-900 hover:underline">{t('signOut')}</button>
+                    </form>
+                  </>
                 )}
-              </>
-            )}
-          </nav>
+              </div>
+            </nav>
+          )}
         </header>
-        <main className="mx-auto max-w-3xl px-4 py-6">{children}</main>
-        <footer className="mx-auto max-w-3xl px-4 pb-6 text-sm text-slate-600">{t('demoNotice')}</footer>
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:py-8">{children}</main>
+        <footer className="border-t border-slate-200/80 bg-white/80">
+          <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-6 text-xs text-slate-600 sm:flex-row sm:items-center sm:justify-between">
+            <p>{t('demoNotice')}</p>
+            {!staff && (
+              <Link
+                href="/sign-in"
+                prefetch={false}
+                className="inline-flex min-h-8 w-fit items-center text-slate-600 underline-offset-4 transition hover:text-slate-900 hover:underline"
+              >
+                {t('staffSignIn')}
+              </Link>
+            )}
+          </div>
+        </footer>
       </body>
     </html>
   );

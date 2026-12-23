@@ -19,30 +19,34 @@ export function RegisterForm({ labels }: { labels: Labels }) {
   }
 
   return (
-    <form action={action} onSubmit={send} className="mt-4 space-y-4">
-      <label className="block">
-        {labels.howReceived}
-        <select name="source" className={field}>
-          <option value="walk_in">{labels.walk_in}</option>
-          <option value="phone">{labels.phone}</option>
-        </select>
-      </label>
-      <label className="block">
-        {labels.callerName}
-        <input name="name" maxLength={100} autoComplete="off" className={field} />
-      </label>
-      <label className="block">
-        {labels.mobileNumber}
-        <input name="phone" type="tel" autoComplete="off" className={field} />
-      </label>
-      <label className="block">
-        {labels.description}
-        <textarea name="description" rows={3} required maxLength={1000} className={`${field} py-2`} />
-      </label>
-      <label className="block">
-        {labels.photosOptional}
-        <input name="photos" type="file" accept="image/jpeg,image/png" multiple className={`${field} py-2`} />
-      </label>
+    <form action={action} onSubmit={send} className="mt-6 space-y-6">
+      <div className="space-y-4">
+        <label className="block text-sm font-medium text-slate-800">
+          {labels.howReceived}
+          <select name="source" className={field}>
+            <option value="walk_in">{labels.walk_in}</option>
+            <option value="phone">{labels.phone}</option>
+          </select>
+        </label>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block text-sm font-medium text-slate-800">
+            {labels.callerName}
+            <input name="name" maxLength={100} autoComplete="off" className={field} />
+          </label>
+          <label className="block text-sm font-medium text-slate-800">
+            {labels.mobileNumber}
+            <input name="phone" type="tel" autoComplete="off" className={field} />
+          </label>
+        </div>
+        <label className="block text-sm font-medium text-slate-800">
+          {labels.description}
+          <textarea name="description" rows={3} required maxLength={1000} className={`${field} py-2 text-sm`} />
+        </label>
+        <label className="block text-sm font-medium text-slate-800">
+          {labels.photosOptional}
+          <input name="photos" type="file" accept="image/jpeg,image/png" multiple className={`${field} py-2 text-sm`} />
+        </label>
+      </div>
       <LocationPicker labels={labels} byTapOnly />
       {state.error && (
         <p role="alert" className={errorBox}>

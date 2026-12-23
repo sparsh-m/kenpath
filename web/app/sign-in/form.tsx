@@ -9,21 +9,21 @@ type Labels = { staffId: string; password: string; submit: string; wrong: string
 export function SignInForm({ labels }: { labels: Labels }) {
   const [state, action, pending] = useActionState<SignInState, FormData>(signIn, {});
   return (
-    <form action={action} className="mt-4 max-w-sm space-y-4">
+    <form action={action} className="mt-6 space-y-4">
       {state.error && (
         <p role="alert" className={errorBox}>
           {labels[state.error]}
         </p>
       )}
-      <label className="block">
+      <label className="block text-sm font-medium text-slate-800">
         {labels.staffId}
         <input name="staffId" required autoComplete="username" autoCapitalize="characters" defaultValue={state.staffId} className={field} />
       </label>
-      <label className="block">
+      <label className="block text-sm font-medium text-slate-800">
         {labels.password}
         <input name="password" type="password" required autoComplete="current-password" className={field} />
       </label>
-      <button disabled={pending} className={button}>
+      <button disabled={pending} className={`${button} mt-2 w-full`}>
         {labels.submit}
       </button>
     </form>

@@ -39,14 +39,16 @@ export default async function Admin() {
   const wardName = new Map(wards.map((w) => [w.code, name('wards', w.code, w.name)]));
 
   return (
-    <>
-      <h1 className="text-2xl font-bold">{t('administrator')}</h1>
-      <Link href="/admin/audit" prefetch={false} className="underline">
-        {t('auditLog')}
-      </Link>
-      <details className="mt-3 rounded-lg border border-slate-200 bg-white">
-        <summary className="cursor-pointer px-4 py-3 font-semibold">{t('addStaff')}</summary>
-        <div className="border-t border-slate-200 px-4 py-3">
+    <div className="mx-auto max-w-4xl space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t('administrator')}</h1>
+        <Link href="/admin/audit" prefetch={false} className="inline-flex min-h-10 items-center rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-900 transition hover:bg-slate-50">
+          {t('auditLog')}
+        </Link>
+      </div>
+      <details className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <summary className="cursor-pointer px-4 py-4 font-semibold text-slate-900 sm:px-6">{t('addStaff')}</summary>
+        <div className="border-t border-slate-200 px-4 py-4 sm:px-6">
           <CreateStaffForm
             labels={{
               staffId: t('staffId'),
@@ -63,26 +65,28 @@ export default async function Admin() {
           />
         </div>
       </details>
-      <h2 className="mt-6 mb-2 text-lg font-semibold">{t('staffAccounts')}</h2>
-      <StaffList
-        messages={messages}
-        labels={{ reset: t('resetPassword'), deactivate: t('deactivate'), activate: t('activate') }}
-        rows={users.map((u) => ({
-          id: u.id,
-          active: u.active,
-          self: u.id === admin.id,
-          heading: `${u.staff_id} · ${u.name}`,
-          detail: [
-            t(u.role),
-            u.department && name('departments', u.department, u.department_name!),
-            u.wards.map((w) => wardName.get(w)).join(', '),
-            !u.active && t('deactivated'),
-            u.reset_required && t('resetNeeded'),
-          ]
-            .filter(Boolean)
-            .join(' · '),
-        }))}
-      />
-    </>
+      <section className="space-y-3">
+        <h2 className="text-lg font-bold tracking-tight text-slate-900">{t('staffAccounts')}</h2>
+        <StaffList
+          messages={messages}
+          labels={{ reset: t('resetPassword'), deactivate: t('deactivate'), activate: t('activate') }}
+          rows={users.map((u) => ({
+            id: u.id,
+            active: u.active,
+            self: u.id === admin.id,
+            heading: `${u.staff_id} · ${u.name}`,
+            detail: [
+              t(u.role),
+              u.department && name('departments', u.department, u.department_name!),
+              u.wards.map((w) => wardName.get(w)).join(', '),
+              !u.active && t('deactivated'),
+              u.reset_required && t('resetNeeded'),
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          }))}
+        />
+      </section>
+    </div>
   );
 }

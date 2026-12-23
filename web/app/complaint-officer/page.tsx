@@ -169,35 +169,37 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold">{t('complaint_officer')}</h1>
-        <Link href="/complaint-officer/new" prefetch={false} className={`${button} flex items-center`}>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t('complaint_officer')}</h1>
+          <p className="text-sm text-slate-600">
+            {t('yourWards')}: {staff.wards.map((w) => wardName.get(w.code)).join(', ')}
+          </p>
+        </div>
+        <Link href="/complaint-officer/new" prefetch={false} className={`${button} inline-flex items-center`}>
           {t('registerComplaint')}
         </Link>
       </div>
-      <p className="text-sm text-slate-600">
-        {t('yourWards')}: {staff.wards.map((w) => wardName.get(w.code)).join(', ')}
-      </p>
       {params.registered && /^WP-\d{4}-\d+$/.test(params.registered) && (
-        <p role="status" className="mt-2 rounded-md border border-green-300 bg-green-50 px-3 py-2">
+        <p role="status" className="mt-4 rounded-lg border border-green-300 bg-green-50 px-4 py-2 text-sm text-green-950">
           {t('registered')} <strong>{params.registered}</strong>
         </p>
       )}
-      <nav className="mt-3 flex flex-wrap gap-2">
+      <nav className="mt-6 flex flex-wrap gap-2">
         {(Object.keys(TABS) as Tab[]).map((k) => (
           <Link
             key={k}
             href={`/complaint-officer?tab=${k}`}
             prefetch={false}
             aria-current={k === tab ? 'page' : undefined}
-            className="rounded-full border border-slate-300 bg-white px-4 py-2 aria-[current=page]:border-slate-900 aria-[current=page]:bg-slate-900 aria-[current=page]:text-white"
+            className="inline-flex min-h-10 items-center rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50 aria-[current=page]:border-slate-900 aria-[current=page]:bg-slate-900 aria-[current=page]:text-white"
           >
             {t(TAB_LABELS[k])} ({counts[k]})
           </Link>
         ))}
       </nav>
       {cards.length === 0 ? (
-        <p className="mt-6 text-slate-600">{t('noCases')}</p>
+        <p className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">{t('noCases')}</p>
       ) : (
         <>
           <Deck
@@ -216,29 +218,29 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
             }}
           />
           {totalPages > 1 && (
-            <nav aria-label={t('pageOfTotal', { page, total: totalPages, n: totalInTab })} className="mt-4 flex items-center justify-between gap-2 text-sm">
+            <nav aria-label={t('pageOfTotal', { page, total: totalPages, n: totalInTab })} className="mt-6 flex items-center justify-between gap-2 text-sm">
               {page > 1 ? (
                 <Link
                   href={`/complaint-officer?tab=${tab}&page=${page - 1}`}
                   prefetch={false}
-                  className="rounded-md border border-slate-300 bg-white px-3 py-2 font-medium hover:bg-slate-50"
+                  className="inline-flex min-h-10 items-center rounded-lg border border-slate-300 bg-white px-4 py-2 font-medium text-slate-900 hover:bg-slate-50"
                 >
                   ‹ {t('previous')}
                 </Link>
               ) : (
-                <span className="rounded-md border border-slate-200 px-3 py-2 text-slate-400">‹ {t('previous')}</span>
+                <span className="inline-flex min-h-10 items-center rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-slate-600 opacity-70">‹ {t('previous')}</span>
               )}
               <span className="text-slate-600">{t('pageOfTotal', { page, total: totalPages, n: totalInTab })}</span>
               {page < totalPages ? (
                 <Link
                   href={`/complaint-officer?tab=${tab}&page=${page + 1}`}
                   prefetch={false}
-                  className="rounded-md border border-slate-300 bg-white px-3 py-2 font-medium hover:bg-slate-50"
+                  className="inline-flex min-h-10 items-center rounded-lg border border-slate-300 bg-white px-4 py-2 font-medium text-slate-900 hover:bg-slate-50"
                 >
                   {t('next')} ›
                 </Link>
               ) : (
-                <span className="rounded-md border border-slate-200 px-3 py-2 text-slate-400">{t('next')} ›</span>
+                <span className="inline-flex min-h-10 items-center rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-slate-600 opacity-70">{t('next')} ›</span>
               )}
             </nav>
           )}

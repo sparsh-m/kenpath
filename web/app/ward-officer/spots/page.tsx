@@ -61,10 +61,12 @@ export default async function WardSpotsPage({
 
   return (
     <>
-      <h1 className="text-2xl font-bold">{t('ward_officer')}</h1>
-      <p className="text-sm text-slate-600">
-        {t('yourWards')}: {staff.wards.map((w) => wardName.get(w.code) ?? w.name).join(', ')}
-      </p>
+      <div className="space-y-1">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t('ward_officer')}</h1>
+        <p className="text-sm text-slate-600">
+          {t('yourWards')}: {staff.wards.map((w) => wardName.get(w.code) ?? w.name).join(', ')}
+        </p>
+      </div>
 
       <WardNav
         active="spots"
@@ -72,10 +74,10 @@ export default async function WardSpotsPage({
         labels={{ cases: t('wardNavCases'), spots: t('wardNavSpots'), ask: t('wardNavAsk') }}
       />
 
-      <section className="mt-4 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-xl font-bold">{t('spotsHeading')}</h2>
+      <section className="mt-6 space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-xl font-bold tracking-tight text-slate-900">{t('spotsHeading')}</h2>
             <p className="text-sm text-slate-600">{t('spotsIntro')}</p>
           </div>
           <nav aria-label={t('spotsWindowLabel')} className="flex flex-wrap gap-2">
@@ -85,7 +87,7 @@ export default async function WardSpotsPage({
                 href={`/ward-officer/spots?window=${w}`}
                 prefetch={false}
                 aria-current={w === win ? 'page' : undefined}
-                className="rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm aria-[current=page]:border-slate-900 aria-[current=page]:bg-slate-900 aria-[current=page]:text-white"
+                className="inline-flex min-h-9 items-center rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50 aria-[current=page]:border-slate-900 aria-[current=page]:bg-slate-900 aria-[current=page]:text-white"
               >
                 {t(WINDOW_LABELS[w])}
               </Link>
@@ -93,18 +95,18 @@ export default async function WardSpotsPage({
           </nav>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-200 bg-white p-3">
-            <p className="text-xs text-slate-600">{t('spotsTotalCount')}</p>
-            <p className="text-2xl font-bold">{totalSpots}</p>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium text-slate-600">{t('spotsTotalCount')}</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">{totalSpots}</p>
           </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-3">
-            <p className="text-xs text-slate-600">{t('spotsActiveCount')}</p>
-            <p className="text-2xl font-bold">{activeSpots}</p>
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium text-slate-600">{t('spotsActiveCount')}</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">{activeSpots}</p>
           </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-3">
-            <p className="text-xs text-slate-600">{t('spotsCasesCount')}</p>
-            <p className="text-2xl font-bold">{totalComplaintsInSpots}</p>
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium text-slate-600">{t('spotsCasesCount')}</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">{totalComplaintsInSpots}</p>
           </div>
         </div>
 
@@ -117,7 +119,7 @@ export default async function WardSpotsPage({
         {spots.length > 0 && <SpotsMap spots={mapPins} failed={t('mapFailed')} showLabel={t('spotsShowMap')} />}
 
         {spots.length === 0 ? (
-          <p className="rounded-xl border border-slate-200 bg-white p-4 text-slate-600">{t('spotsEmpty')}</p>
+          <p className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">{t('spotsEmpty')}</p>
         ) : (
           <ol className="space-y-4">
             {spots.map((spot) => {
@@ -130,38 +132,38 @@ export default async function WardSpotsPage({
                 <li key={spot.spot_id}>
                   <article
                     id={spot.spot_id}
-                    className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+                    className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="rounded-full bg-slate-900 px-2.5 py-0.5 font-semibold text-white">
+                          <span className="rounded-full bg-slate-900 px-2.5 py-1 font-semibold text-white">
                             {t('spotsComplaintBadge', { n: spot.total_count })}
                           </span>
                           {spot.active_count > 0 && (
-                            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 font-medium text-amber-900">
+                            <span className="rounded-full bg-amber-100 px-2.5 py-1 font-medium text-amber-950">
                               {t('spotsOpenBadge', { n: spot.active_count })}
                             </span>
                           )}
                           {spot.overdue_count > 0 && (
-                            <span className="rounded-full bg-red-600 px-2.5 py-0.5 font-semibold text-white">
+                            <span className="rounded-full bg-red-600 px-2.5 py-1 font-semibold text-white">
                               {t('spotsOverdueBadge', { n: spot.overdue_count })}
                             </span>
                           )}
                           {spot.match_methods.includes('vector_spatial') && (
-                            <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-blue-900">
+                            <span className="rounded-full bg-blue-100 px-2.5 py-1 font-medium text-blue-900">
                               {spot.max_similarity !== null
                                 ? `${t('spotsSemanticCluster')} (${Math.round(spot.max_similarity * 100)}%)`
                                 : t('spotsSemanticCluster')}
                             </span>
                           )}
                           {spot.match_methods.includes('spatial_type') && (
-                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">
+                            <span className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700">
                               {t('spotsSpatialCluster')}
                             </span>
                           )}
                         </div>
-                        <h3 className="text-lg font-bold">{title}</h3>
+                        <h3 className="pt-1 text-lg font-bold tracking-tight text-slate-900">{title}</h3>
                         <p className="text-sm text-slate-600">
                           {wardName.get(spot.ward) ?? spot.ward}
                           {spot.dominant_department
@@ -169,7 +171,7 @@ export default async function WardSpotsPage({
                             : ''}
                           {` · ${t('spotsRadiusMetres', { n: spot.radius_m })}`}
                         </p>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-slate-600">
                           {t('spotsTimeSpan', {
                             from: time.format(spot.first_seen),
                             to: time.format(spot.last_seen),
@@ -178,25 +180,25 @@ export default async function WardSpotsPage({
                       </div>
                     </div>
 
-                    <ul className="mt-3 divide-y divide-slate-100 rounded-lg border border-slate-200 bg-slate-50">
+                    <ul className="mt-4 divide-y divide-slate-100 border-t border-slate-200 pt-2">
                       {spot.cases.map((c) => (
-                        <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
-                          <div className="min-w-0 flex-1">
-                            <p className="font-medium">
-                              <Link href={`/ward-officer/${c.id}`} prefetch={false} className="underline">
+                        <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <p className="flex flex-wrap items-center gap-2 font-medium">
+                              <Link href={`/ward-officer/${c.id}`} prefetch={false} className="inline-flex min-h-6 items-center underline underline-offset-4 hover:text-slate-900">
                                 {c.tracking_number}
-                              </Link>{' '}
-                              <span className="ml-1 rounded-full bg-white px-2 py-0.5 text-xs text-slate-700 ring-1 ring-slate-200">
+                              </Link>
+                              <span className="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-700">
                                 {t(`status_${c.status}` as never)}
                               </span>
                               {c.overdue && (
-                                <span className="ml-1 rounded-full bg-red-600 px-2 py-0.5 text-xs text-white">
+                                <span className="rounded-full bg-red-600 px-2 py-1 text-xs font-semibold text-white">
                                   {t('overdue')}
                                 </span>
                               )}
                             </p>
                             {c.description && <p className="line-clamp-1 text-xs text-slate-600">{c.description}</p>}
-                            <p className="text-xs text-slate-500">{time.format(c.created_at)}</p>
+                            <p className="text-xs text-slate-600">{time.format(c.created_at)}</p>
                           </div>
                         </li>
                       ))}
