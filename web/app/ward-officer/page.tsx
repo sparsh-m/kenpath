@@ -114,7 +114,7 @@ export default async function WardOfficer({
                     )}
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
-                        {r.overdue && tab !== 'decided' && (
+                        {r.overdue && (
                           <span className="rounded-full bg-red-600 px-2.5 py-0.5 font-semibold text-white">{t('overdue')}</span>
                         )}
                         <span className={`rounded-full px-2.5 py-0.5 ${URGENCY_STYLE[u.level ?? 'low']}`}>{u.label}</span>
@@ -127,6 +127,9 @@ export default async function WardOfficer({
                           <span className={`rounded-full px-2.5 py-0.5 ${DECISION_STYLE[r.decision]}`}>
                             {t(`decision_${r.decision}`)}
                           </span>
+                        )}
+                        {tab === 'decided' && r.status === 'closed' && r.has_completion && (
+                          <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-green-800">{t('status_closed')}</span>
                         )}
                       </div>
                       <h2 className="text-lg font-bold">{title}</h2>
@@ -141,7 +144,7 @@ export default async function WardOfficer({
                         </p>
                       )}
                       {r.flag_note && tab === 'flagged' && <p className="text-sm text-amber-900">{r.flag_note}</p>}
-                      {r.deadline_at && tab !== 'decided' && (
+                      {r.deadline_at && r.status !== 'rejected' && r.status !== 'closed' && (
                         <p className={`text-sm ${r.overdue ? 'font-semibold text-red-700' : 'text-slate-600'}`}>
                           {t('deadline')}: {time.format(r.deadline_at)}
                         </p>
@@ -154,6 +157,11 @@ export default async function WardOfficer({
                       {r.decided_at && tab === 'decided' && (
                         <p className="text-sm text-slate-600">
                           {t('decidedAt')}: {time.format(r.decided_at)}
+                        </p>
+                      )}
+                      {r.closed_at && tab === 'decided' && (
+                        <p className="text-sm text-slate-600">
+                          {t('closedAt')}: {time.format(r.closed_at)}
                         </p>
                       )}
                       {r.description && <p className="line-clamp-2 text-sm">{r.description}</p>}

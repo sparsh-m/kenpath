@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { clientAddress, requireRole } from '@/lib/auth/staff';
+import { completeCase, type CompletionError } from '@/lib/completions';
 import { deleteDraftPhoto, returnCase, saveOrSubmitInspection } from '@/lib/inspections';
 import { parsePhotoUploads } from '@/lib/photos';
 
@@ -13,6 +14,10 @@ export type InspectionFormState = {
 
 export type ReturnFormState = {
   error?: 'caseInvalid' | 'reasonNeeded';
+};
+
+export type CompletionFormState = {
+  error?: CompletionError | 'needPhoto';
 };
 
 const text = (form: FormData, name: string) => String(form.get(name) ?? '').trim();
@@ -92,4 +97,28 @@ export async function returnToRouting(_: ReturnFormState, form: FormData): Promi
   revalidatePath('/field-officer');
   revalidatePath('/complaint-officer');
   redirect(`/field-officer?returned=${res.trackingNumber}`);
+}
+
+export async function complete(_: CompletionFormState, form: FormData): Promise<CompletionFormState> {
+  const staff = await requireRole('field_officer');
+  const caseId = text(form, 'id');
+  const photos = await parsePhotoUploads(form, 'photos');
+  if (!photos) return { error: 'needPhoto' };
+  if (photos.length < 1) return { error: 'needCompletionPhoto' };
+
+  const res = await completeCase({
+    actor: staff,
+    caseId,
+    note: text(form, 'note'),
+    photos,
+    address: await clientAddress(),
+  });
+  if (!res.ok) return { error: res.error };
+
+  revalidatePath('/field-officer');
+  revalidatePath(`/field-officer/${caseId}`);
+  revalidatePath('/ward-officer');
+  revalidatePath(`/ward-officer/${caseId}`);
+  revalidatePath('/complaint-officer');
+  redirect(`/field-officer?tab=approved&closed=${res.trackingNumber}`);
 }

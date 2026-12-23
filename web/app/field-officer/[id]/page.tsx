@@ -7,6 +7,7 @@ import { getI18n } from '@/lib/i18n';
 import { getFieldCase } from '@/lib/inspections';
 import { CaseHistory } from '../../case-history';
 import { PointMap } from '../../complaint-officer/point-map';
+import { CompletionForm } from './completion-form';
 import { InspectionForm, ReturnForm } from './inspection-form';
 import { removePhoto } from '../actions';
 
@@ -58,9 +59,23 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
     'tooManyPhotos', 'invalidCost', 'reasonNeeded', 'low', 'medium', 'high',
   ] as const;
 
+  const completionLabelKeys = [
+    'completionHeading', 'completionPhotosInput', 'completionNoteOptional', 'aiCompletionHookNotice',
+    'submitCompletion', 'caseInvalid', 'needPhoto', 'needCompletionPhoto', 'tooManyPhotos',
+  ] as const;
+
+  const backHref =
+    c.status === 'inspected'
+      ? '/field-officer?tab=submitted'
+      : c.status === 'approved'
+        ? '/field-officer?tab=approved'
+        : c.status === 'closed'
+          ? '/field-officer?tab=closed'
+          : '/field-officer';
+
   return (
     <div className="space-y-6">
-      <Link href={c.status === 'inspected' ? '/field-officer?tab=submitted' : '/field-officer'} prefetch={false} className="underline">
+      <Link href={backHref} prefetch={false} className="underline">
         {t('back')}
       </Link>
 
@@ -69,13 +84,15 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
           {c.overdue && <span className="rounded-full bg-red-600 px-2.5 py-0.5 font-semibold text-white">{t('overdue')}</span>}
           <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">{c.tracking_number}</span>
           <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">{t(c.source)}</span>
-          {c.status === 'inspected' && <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-green-800">{t('inspected')}</span>}
+          {c.status !== 'assigned' && (
+            <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-green-800">{t(`status_${c.status}` as never)}</span>
+          )}
         </div>
         <h1 className="text-2xl font-bold">{typeMap.get(c.type) ?? c.type}</h1>
         <p className="text-sm text-slate-600">
           {wardMap.get(c.ward) ?? c.ward} · {deptMap.get(c.department) ?? c.department} · {t('severity')}: {t(c.severity)}
         </p>
-        {c.deadline_at && (
+        {c.deadline_at && c.status !== 'closed' && (
           <p className={`text-sm ${c.overdue ? 'font-semibold text-red-700' : 'text-slate-600'}`}>
             {t('deadline')}: {time.format(c.deadline_at)}
           </p>
@@ -220,6 +237,70 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
             )}
           </section>
         )
+      )}
+
+      {(c.status === 'approved' || c.status === 'closed') && c.approved_review && (
+        <section className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <h2 className="text-lg font-bold">{t('wardOrderHeading')}</h2>
+          {c.approved_review.decided_at && (
+            <p className="text-sm text-slate-600">
+              {t('approvedAt')}: {time.format(c.approved_review.decided_at)}
+              {c.approved_review.ward_officer ? ` · ${c.approved_review.ward_officer}` : ''}
+            </p>
+          )}
+          {c.approved_review.order_text && (
+            <div>
+              <h3 className="text-sm font-semibold">{t('orderText')}</h3>
+              <p className="whitespace-pre-line text-sm">{c.approved_review.order_text}</p>
+            </div>
+          )}
+          {c.approved_review.reason && (
+            <div>
+              <h3 className="text-sm font-semibold">{t('decisionReason')}</h3>
+              <p className="whitespace-pre-line text-sm">{c.approved_review.reason}</p>
+            </div>
+          )}
+        </section>
+      )}
+
+      {c.status === 'approved' && (
+        <CompletionForm
+          caseId={c.id}
+          completionProof={c.completion_proof}
+          labels={{
+            ...(Object.fromEntries(completionLabelKeys.map((k) => [k, t(k)])) as Record<
+              (typeof completionLabelKeys)[number],
+              string
+            >),
+            guidanceHeading: c.completion_proof === 'night_photo' ? t('nightPhotoRequiredHeading') : '',
+            guidance: c.completion_proof === 'night_photo' ? t('nightPhotoGuidance') : t('completionPhotoGuidance'),
+          }}
+        />
+      )}
+
+      {c.status === 'closed' && (c.completion || c.completion_photos.length > 0) && (
+        <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <h2 className="text-lg font-bold">{t('completionDetailsHeading')}</h2>
+          {(c.closed_at || c.completion?.submitted_at) && (
+            <p className="text-sm text-slate-600">
+              {t('closedAt')}: {time.format(c.closed_at ?? c.completion!.submitted_at)}
+            </p>
+          )}
+          {c.completion?.note && (
+            <div>
+              <h3 className="text-sm font-semibold">{t('completionNote')}</h3>
+              <p className="whitespace-pre-line text-sm">{c.completion.note}</p>
+            </div>
+          )}
+          {c.completion_photos.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-3">
+              {c.completion_photos.map((p) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={p} src={`/photos/${p}`} alt={t('completionPhotosLabel')} className="h-40 w-full rounded-md object-cover" />
+              ))}
+            </div>
+          )}
+        </section>
       )}
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">

@@ -144,6 +144,15 @@ export function formatCaseHistory(rows: CaseHistoryRow[], ctx: FormatCtx): Histo
     } else if (r.action === 'flag_returned') {
       const reason = str(n.reason);
       if (reason) details.push(`${ctx.t('returnReason' as never)}: ${reason}`);
+    } else if (r.action === 'case_closed') {
+      if (typeof n.photos === 'number') {
+        details.push(`${ctx.t('completionPhotosCount' as never)}: ${n.photos}`);
+      }
+      if (str(n.completion_proof) === 'night_photo') {
+        details.push(ctx.t('nightPhotoProof' as never));
+      }
+      const note = str(n.note);
+      if (note) details.push(`${ctx.t('completionNote' as never)}: ${note}`);
     }
 
     return {

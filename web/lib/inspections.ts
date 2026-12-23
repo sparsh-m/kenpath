@@ -6,7 +6,9 @@ import { MAX_PHOTOS, type Photo, removePhotoFiles, writePhotos } from '@/lib/pho
 
 export const FIELD_TABS = {
   pending: ['assigned'],
+  approved: ['approved'],
   submitted: ['inspected'],
+  closed: ['closed'],
 } as const;
 export type FieldTab = keyof typeof FIELD_TABS;
 
@@ -21,11 +23,14 @@ export type FieldCaseSummary = {
   type: string;
   department: string;
   severity: (typeof SEVERITIES)[number];
+  completion_proof: 'photo' | 'night_photo';
   urgency: number | null;
   urgency_model: string | null;
   created_at: Date;
   assigned_at: Date | null;
   deadline_at: Date | null;
+  approved_at: Date | null;
+  closed_at: Date | null;
   overdue: boolean;
   has_draft: boolean;
   ward_return_reason: string | null;
@@ -48,6 +53,25 @@ export type InspectionRecord = {
   updated_at: Date;
 };
 
+export type ApprovedReviewSummary = {
+  order_text: string | null;
+  reason: string | null;
+  ward_officer: string | null;
+  decided_at: Date | null;
+};
+
+export type CompletionRecord = {
+  id: string;
+  note: string | null;
+  submitted_at: Date;
+  ai_improvement: string | null;
+  ai_improvement_note: string | null;
+  ai_model: string | null;
+  ward_decision: string | null;
+  ward_reason: string | null;
+  ward_decided_at: Date | null;
+};
+
 export type FieldCaseDetail = FieldCaseSummary & {
   source: 'online' | 'walk_in' | 'phone';
   lng: number;
@@ -60,28 +84,45 @@ export type FieldCaseDetail = FieldCaseSummary & {
   inspection_photos: string[];
   prior_inspection: InspectionRecord | null;
   prior_photos: string[];
+  approved_review: ApprovedReviewSummary | null;
+  completion: CompletionRecord | null;
+  completion_photos: string[];
 };
 
-/** Assigned cases ordered overdue first, then highest urgency, then earliest deadline (F1, X4). */
+/** Assigned, approved, inspected, or closed cases for this officer (F1, F5, X4). */
 export async function listFieldCases(officerId: string, wards: string[], tab: FieldTab) {
   const rows = await db()<FieldCaseSummary[]>`
     SELECT c.id, c.tracking_number, c.status, c.description, c.ward::text AS ward,
            c.type::text AS type, c.department::text AS department, c.severity::text AS severity,
+           coalesce(t.completion_proof::text, 'photo') AS completion_proof,
            c.urgency, c.urgency_model, c.created_at, c.assigned_at, c.deadline_at,
-           (c.deadline_at IS NOT NULL AND c.deadline_at < now()) AS overdue,
+           app.decided_at AS approved_at, c.closed_at,
+           (c.status NOT IN ('closed', 'rejected') AND c.deadline_at IS NOT NULL AND c.deadline_at < now()) AS overdue,
            (draft.id IS NOT NULL) AS has_draft,
            c.ward_return_reason,
            sub.submitted_at,
-           ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
+           ARRAY(
+             SELECT id::text FROM complaint_photos
+              WHERE complaint_id = c.id
+                AND (kind = 'complaint' OR (c.status = 'closed' AND kind = 'completion'))
+              ORDER BY CASE kind WHEN 'completion' THEN 0 ELSE 1 END, created_at, id
+           ) AS photos
       FROM complaints c
+      LEFT JOIN complaint_types t ON t.code = c.type
       LEFT JOIN inspections draft ON draft.complaint_id = c.id AND draft.officer_id = ${officerId} AND draft.submitted_at IS NULL
       LEFT JOIN LATERAL (
         SELECT submitted_at FROM inspections
          WHERE complaint_id = c.id AND officer_id = ${officerId} AND submitted_at IS NOT NULL
          ORDER BY submitted_at DESC LIMIT 1
       ) sub ON true
+      LEFT JOIN LATERAL (
+        SELECT decided_at FROM ward_reviews
+         WHERE complaint_id = c.id AND decision = 'approved' AND decided_at IS NOT NULL
+         ORDER BY decided_at DESC, id DESC LIMIT 1
+      ) app ON true
      WHERE c.officer_id = ${officerId} AND c.ward::text = ANY(${wards}) AND c.status::text = ANY(${[...FIELD_TABS[tab]]})
-     ORDER BY (c.deadline_at IS NOT NULL AND c.deadline_at < now()) DESC,
+     ORDER BY (c.status NOT IN ('closed', 'rejected') AND c.deadline_at IS NOT NULL AND c.deadline_at < now()) DESC,
+              CASE WHEN c.status = 'closed' THEN c.closed_at END DESC NULLS LAST,
               CASE WHEN c.status = 'inspected' THEN sub.submitted_at END DESC NULLS LAST,
               c.urgency DESC NULLS LAST,
               c.deadline_at ASC NULLS LAST,
@@ -95,7 +136,8 @@ export async function countFieldCases(officerId: string, wards: string[]) {
   const rows = await db()<{ status: string; n: number }[]>`
     SELECT status::text AS status, count(*)::int AS n
       FROM complaints
-     WHERE officer_id = ${officerId} AND ward::text = ANY(${wards}) AND status IN ('assigned', 'inspected')
+     WHERE officer_id = ${officerId} AND ward::text = ANY(${wards})
+       AND status IN ('assigned', 'approved', 'inspected', 'closed')
      GROUP BY 1`;
   const of = new Map(rows.map((r) => [r.status, r.n]));
   return Object.fromEntries(
@@ -106,20 +148,36 @@ export async function countFieldCases(officerId: string, wards: string[]) {
 export async function getFieldCase(officerId: string, wards: string[], caseId: string): Promise<FieldCaseDetail | null> {
   if (!/^\d+$/.test(caseId)) return null;
   const sql = db();
-  const [c] = await sql<Omit<FieldCaseDetail, 'inspection' | 'inspection_photos' | 'prior_inspection' | 'prior_photos' | 'has_draft' | 'submitted_at'>[]>`
+  const [c] = await sql<
+    Omit<
+      FieldCaseDetail,
+      | 'inspection'
+      | 'inspection_photos'
+      | 'prior_inspection'
+      | 'prior_photos'
+      | 'has_draft'
+      | 'submitted_at'
+      | 'approved_at'
+      | 'approved_review'
+      | 'completion'
+      | 'completion_photos'
+    >[]
+  >`
     SELECT c.id, c.tracking_number, c.status, c.source, c.description, c.ward::text AS ward,
            c.type::text AS type, c.department::text AS department, c.severity::text AS severity,
+           coalesce(t.completion_proof::text, 'photo') AS completion_proof,
            c.urgency, c.urgency_model, ST_X(c.location) AS lng, ST_Y(c.location) AS lat, c.accuracy_m,
-           c.created_at, c.assigned_at, c.deadline_at,
-           (c.deadline_at IS NOT NULL AND c.deadline_at < now()) AS overdue,
+           c.created_at, c.assigned_at, c.deadline_at, c.closed_at,
+           (c.status NOT IN ('closed', 'rejected') AND c.deadline_at IS NOT NULL AND c.deadline_at < now()) AS overdue,
            c.ward_return_reason,
            coalesce(c.caller_phone, u.whatsapp_number) AS phone, c.caller_name,
            coalesce(c.checklist, '{}') AS checklist,
            ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
       FROM complaints c
+      LEFT JOIN complaint_types t ON t.code = c.type
       LEFT JOIN users u ON u.id = c.citizen_id
      WHERE c.id = ${caseId} AND c.officer_id = ${officerId} AND c.ward::text = ANY(${wards})
-       AND c.status IN ('assigned', 'inspected')`;
+       AND c.status IN ('assigned', 'inspected', 'approved', 'closed')`;
   if (!c) return null;
 
   const [inspection] = await sql<InspectionRecord[]>`
@@ -127,7 +185,7 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
            supplier_ref, ai_gaps, ai_draft, ai_model, report, submitted_at, updated_at
       FROM inspections
      WHERE complaint_id = ${caseId} AND officer_id = ${officerId}
-       AND ((${c.status} = 'assigned' AND submitted_at IS NULL) OR (${c.status} = 'inspected' AND submitted_at IS NOT NULL))
+       AND ((${c.status} = 'assigned' AND submitted_at IS NULL) OR (${c.status} <> 'assigned' AND submitted_at IS NOT NULL))
      ORDER BY submitted_at DESC NULLS FIRST, id DESC
      LIMIT 1`;
 
@@ -143,7 +201,7 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
       : [];
 
   const inspectionPhotos =
-    c.status === 'inspected'
+    c.status !== 'assigned'
       ? (
           await sql<{ id: string }[]>`
             SELECT p.id::text AS id FROM complaint_photos p JOIN inspections i ON i.id = p.inspection_id
@@ -168,14 +226,51 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
       ).map((p) => p.id)
     : [];
 
+  const [approvedReview] =
+    c.status === 'approved' || c.status === 'closed'
+      ? await sql<ApprovedReviewSummary[]>`
+          SELECT wr.order_text, wr.reason, wr.decided_at,
+                 CASE WHEN wo.id IS NOT NULL THEN wo.staff_id || ' · ' || wo.name ELSE NULL END AS ward_officer
+            FROM ward_reviews wr
+            LEFT JOIN users wo ON wo.id = wr.ward_officer_id
+           WHERE wr.complaint_id = ${caseId} AND wr.decision = 'approved' AND wr.decided_at IS NOT NULL
+           ORDER BY wr.decided_at DESC, wr.id DESC
+           LIMIT 1`
+      : [];
+
+  const [completion] =
+    c.status === 'closed'
+      ? await sql<CompletionRecord[]>`
+          SELECT id, note, submitted_at, ai_improvement, ai_improvement_note, ai_model,
+                 ward_decision::text AS ward_decision, ward_reason, ward_decided_at
+            FROM completions
+           WHERE complaint_id = ${caseId}
+           ORDER BY submitted_at DESC, id DESC
+           LIMIT 1`
+      : [];
+
+  const completionPhotos =
+    c.status === 'closed'
+      ? (
+          await sql<{ id: string }[]>`
+            SELECT id::text AS id FROM complaint_photos
+             WHERE complaint_id = ${caseId} AND kind = 'completion'
+             ORDER BY created_at, id`
+        ).map((p) => p.id)
+      : [];
+
   return {
     ...c,
     has_draft: Boolean(inspection && !inspection.submitted_at),
     submitted_at: inspection?.submitted_at ?? priorInspection?.submitted_at ?? null,
+    approved_at: approvedReview?.decided_at ?? null,
     inspection: inspection ?? null,
     inspection_photos: inspectionPhotos,
     prior_inspection: priorInspection ?? null,
     prior_photos: priorPhotos,
+    approved_review: approvedReview ?? null,
+    completion: completion ?? null,
+    completion_photos: completionPhotos,
   };
 }
 

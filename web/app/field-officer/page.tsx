@@ -5,13 +5,18 @@ import { getI18n } from '@/lib/i18n';
 import { countFieldCases, FIELD_TABS, listFieldCases, type FieldTab } from '@/lib/inspections';
 import { button } from '../ui';
 
-const TAB_LABELS = { pending: 'tabPendingInspection', submitted: 'tabSubmittedInspection' } as const;
+const TAB_LABELS = {
+  pending: 'tabPendingInspection',
+  approved: 'tabToComplete',
+  submitted: 'tabSubmittedInspection',
+  closed: 'tabClosed',
+} as const;
 const URGENCY_STYLE = { high: 'bg-red-100 text-red-800', medium: 'bg-amber-100 text-amber-800', low: 'bg-slate-100 text-slate-700' };
 
 export default async function FieldOfficer({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string; submitted?: string; returned?: string }>;
+  searchParams: Promise<{ tab?: string; submitted?: string; returned?: string; closed?: string }>;
 }) {
   const staff = await requireRole('field_officer');
   const { t, name, lang } = await getI18n();
@@ -55,6 +60,11 @@ export default async function FieldOfficer({
       {params.returned && /^WP-\d{4}-\d+$/.test(params.returned) && (
         <p role="status" className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2">
           {t('caseReturnedBanner')} <strong>{params.returned}</strong>
+        </p>
+      )}
+      {params.closed && /^WP-\d{4}-\d+$/.test(params.closed) && (
+        <p role="status" className="mt-2 rounded-md border border-green-300 bg-green-50 px-3 py-2">
+          {t('caseClosedBanner')} <strong>{params.closed}</strong>
         </p>
       )}
 
@@ -107,6 +117,12 @@ export default async function FieldOfficer({
                         {r.ward_return_reason && tab === 'pending' && (
                           <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900">{t('returnedByWard')}</span>
                         )}
+                        {r.completion_proof === 'night_photo' && tab === 'approved' && (
+                          <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-indigo-900">{t('nightPhotoBadge')}</span>
+                        )}
+                        {tab === 'closed' && (
+                          <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-green-800">{t('status_closed')}</span>
+                        )}
                       </div>
                       <h2 className="text-lg font-bold">{typeName.get(r.type) ?? r.type}</h2>
                       {r.ward_return_reason && tab === 'pending' && (
@@ -117,20 +133,30 @@ export default async function FieldOfficer({
                       <p className="text-sm text-slate-600">
                         {r.tracking_number} · {wardName.get(r.ward) ?? r.ward} · {t('severity')}: {t(r.severity)}
                       </p>
-                      {r.deadline_at && (
+                      {r.deadline_at && tab !== 'closed' && (
                         <p className={`text-sm ${r.overdue ? 'font-semibold text-red-700' : 'text-slate-600'}`}>
                           {t('deadline')}: {time.format(r.deadline_at)}
                         </p>
                       )}
-                      {r.submitted_at && (
+                      {r.submitted_at && tab === 'submitted' && (
                         <p className="text-sm text-slate-600">
                           {t('submittedAt')}: {time.format(r.submitted_at)}
+                        </p>
+                      )}
+                      {r.approved_at && tab === 'approved' && (
+                        <p className="text-sm text-slate-600">
+                          {t('approvedAt')}: {time.format(r.approved_at)}
+                        </p>
+                      )}
+                      {r.closed_at && tab === 'closed' && (
+                        <p className="text-sm text-slate-600">
+                          {t('closedAt')}: {time.format(r.closed_at)}
                         </p>
                       )}
                       {r.description && <p className="line-clamp-2 text-sm">{r.description}</p>}
                     </div>
                     <Link href={`/field-officer/${r.id}`} prefetch={false} className={`${button} flex shrink-0 items-center justify-center`}>
-                      {tab === 'pending' ? t('inspectCase') : t('viewCase')}
+                      {tab === 'pending' ? t('inspectCase') : tab === 'approved' ? t('completeCase') : t('viewCase')}
                     </Link>
                   </div>
                 </article>

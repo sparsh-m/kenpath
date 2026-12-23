@@ -19,7 +19,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     [photo] = await db()<{ content_type: string }[]>`
       SELECT p.content_type FROM complaint_photos p JOIN complaints c ON c.id = p.complaint_id
        WHERE p.id = ${id} AND c.ward::text = ANY(${wards})
-         AND c.officer_id = ${staff.id} AND c.status IN ('assigned', 'inspected', 'approved')`;
+         AND c.officer_id = ${staff.id} AND c.status IN ('assigned', 'inspected', 'approved', 'closed')`;
   } else if (staff.role === 'ward_officer') {
     [photo] = await db()<{ content_type: string }[]>`
       SELECT p.content_type FROM complaint_photos p JOIN complaints c ON c.id = p.complaint_id

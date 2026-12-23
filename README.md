@@ -1,6 +1,6 @@
 # WardPravah
 
-A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules), staff sign-in with roles, an administrator panel with an audit log, citizen complaint filing, routing by the Complaint Officer, field inspection by the Field Officer, Ward Officer review and decision, per-case history, and a screen listing the complaint types, all in Marathi and English. Completion photo closure (`F5`) comes next.
+A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules), staff sign-in with roles, an administrator panel with an audit log, citizen complaint filing, routing by the Complaint Officer, field inspection and completion photo closure by the Field Officer, Ward Officer review and decision, per-case history, and a screen listing the complaint types, all in Marathi and English.
 
 ## Run
 
@@ -53,9 +53,9 @@ Sign in as `CO001`. Complaints in the officer's wards appear as cards, most urge
 
 - With `OPENROUTER_API_KEY` set, Jev also suggests a severity, which orders the queue. The urgency shown on seeded complaints is invented and labelled "demo value".
 
-## Field inspection
+## Field inspection & completion
 
-Sign in as `FO001`. Assigned cases appear in `/field-officer`, overdue first and then by urgency. Open a case to see its photos, map location, checklist and case history, save a draft or submit the inspection report with inspection photos, remarks, severity and estimated cost (working without AI), or return a wrongly routed case to the Complaint Officer. Cases returned by a Ward Officer reappear with the Ward Officer's note and the earlier submission for reference.
+Sign in as `FO001` (or `FO002` for the seeded `To complete` streetlight case). Assigned cases appear in `/field-officer`, overdue first and then by urgency. Open a case to see its photos, map location, checklist and case history, save a draft or submit the inspection report with inspection photos, remarks, severity and estimated cost (working without AI), or return a wrongly routed case to the Complaint Officer. Cases returned by a Ward Officer reappear with the Ward Officer's note and the earlier submission for reference. Approved cases appear under **To complete** with the Ward Officer's confirmed order (and night-photo guidance for streetlight faults); uploading 1 to 3 completion photos and an optional note closes the case.
 
 ## Ward review
 
