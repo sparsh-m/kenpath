@@ -104,8 +104,16 @@ export default async function FieldOfficer({
                         {r.has_draft && tab === 'pending' && (
                           <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-blue-800">{t('draftSaved')}</span>
                         )}
+                        {r.ward_return_reason && tab === 'pending' && (
+                          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900">{t('returnedByWard')}</span>
+                        )}
                       </div>
                       <h2 className="text-lg font-bold">{typeName.get(r.type) ?? r.type}</h2>
+                      {r.ward_return_reason && tab === 'pending' && (
+                        <p className="text-sm text-amber-900">
+                          {t('wardReturnReason')}: {r.ward_return_reason}
+                        </p>
+                      )}
                       <p className="text-sm text-slate-600">
                         {r.tracking_number} · {wardName.get(r.ward) ?? r.ward} · {t('severity')}: {t(r.severity)}
                       </p>

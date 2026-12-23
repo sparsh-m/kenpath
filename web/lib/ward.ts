@@ -1,0 +1,499 @@
+// What the Ward Officer sees and does. Every query is limited to the officer's wards.
+import { record } from '@/lib/audit';
+import type { FLAG_REASONS, SEVERITIES } from '@/lib/cases';
+import { db, transaction } from '@/lib/db';
+import type { InspectionRecord } from '@/lib/inspections';
+
+export const WARD_TABS = {
+  review: ['inspected'],
+  flagged: ['flagged'],
+  decided: ['approved', 'rejected', 'closed'],
+} as const;
+export type WardTab = keyof typeof WARD_TABS;
+
+export type WardDecision = 'approved' | 'returned' | 'rejected' | 'flag_closed' | 'flag_returned';
+
+export type WardCaseSummary = {
+  id: string;
+  tracking_number: string;
+  status: string;
+  description: string | null;
+  ward: string;
+  type: string | null;
+  suggested_type: string | null;
+  department: string | null;
+  severity: (typeof SEVERITIES)[number] | null;
+  urgency: number | null;
+  urgency_model: string | null;
+  created_at: Date;
+  deadline_at: Date | null;
+  overdue: boolean;
+  officer: string | null;
+  submitted_at: Date | null;
+  flag_reason: (typeof FLAG_REASONS)[number] | null;
+  flag_note: string | null;
+  decided_at: Date | null;
+  decision: WardDecision | null;
+  photos: string[];
+};
+
+export type WardReviewRecord = {
+  id: string;
+  decision: WardDecision | null;
+  reason: string | null;
+  order_text: string | null;
+  duplicate_of_id: string | null;
+  duplicate_of_tracking: string | null;
+  ward_officer: string | null;
+  ai_summary: string | null;
+  ai_contradictions: unknown;
+  ai_order_draft: string | null;
+  ai_model: string | null;
+  decided_at: Date | null;
+};
+
+export type DuplicateCandidate = {
+  id: string;
+  tracking_number: string;
+  type: string | null;
+  suggested_type: string | null;
+  status: string;
+  description: string | null;
+};
+
+export type WardCaseDetail = Omit<WardCaseSummary, 'decided_at' | 'decision'> & {
+  source: 'online' | 'walk_in' | 'phone';
+  lng: number;
+  lat: number;
+  accuracy_m: number | null;
+  phone: string | null;
+  caller_name: string | null;
+  checklist: string[];
+  closed_at: Date | null;
+  duplicate_of_tracking: string | null;
+  inspection: InspectionRecord | null;
+  inspection_photos: string[];
+  open_review: WardReviewRecord | null;
+  reviews: WardReviewRecord[];
+  duplicate_candidates: DuplicateCandidate[];
+};
+
+/** Ward Officer queues, scoped to `wards` (W1, W2, K3). */
+export async function listWardCases(wards: string[], tab: WardTab) {
+  const rows = await db()<WardCaseSummary[]>`
+    SELECT c.id, c.tracking_number, c.status, c.description, c.ward::text AS ward,
+           c.type::text AS type, c.suggested_type::text AS suggested_type,
+           c.department::text AS department, c.severity::text AS severity,
+           c.urgency, c.urgency_model, c.created_at, c.deadline_at,
+           (c.deadline_at IS NOT NULL AND c.deadline_at < now()) AS overdue,
+           CASE WHEN o.id IS NOT NULL THEN o.staff_id || ' · ' || o.name ELSE NULL END AS officer,
+           sub.submitted_at,
+           c.flag_reason::text AS flag_reason, c.flag_note,
+           rev.decided_at, rev.decision::text AS decision,
+           ARRAY(
+             SELECT id::text FROM complaint_photos
+              WHERE complaint_id = c.id AND kind IN ('complaint', 'inspection')
+              ORDER BY CASE kind WHEN 'complaint' THEN 0 ELSE 1 END, created_at, id
+           ) AS photos
+      FROM complaints c
+      LEFT JOIN users o ON o.id = c.officer_id
+      LEFT JOIN LATERAL (
+        SELECT submitted_at FROM inspections
+         WHERE complaint_id = c.id AND submitted_at IS NOT NULL
+         ORDER BY submitted_at DESC, id DESC LIMIT 1
+      ) sub ON true
+      LEFT JOIN LATERAL (
+        SELECT decided_at, decision FROM ward_reviews
+         WHERE complaint_id = c.id AND decided_at IS NOT NULL
+         ORDER BY decided_at DESC, id DESC LIMIT 1
+      ) rev ON true
+     WHERE c.ward::text = ANY(${wards}) AND c.status::text = ANY(${[...WARD_TABS[tab]]})
+     ORDER BY CASE WHEN ${tab} = 'decided' THEN rev.decided_at END DESC NULLS LAST,
+              (c.deadline_at IS NOT NULL AND c.deadline_at < now()) DESC,
+              c.urgency DESC NULLS LAST,
+              c.deadline_at ASC NULLS LAST,
+              sub.submitted_at ASC NULLS LAST,
+              c.created_at ASC
+     LIMIT 50`;
+  return [...rows];
+}
+
+export async function countWardCases(wards: string[]) {
+  const rows = await db()<{ status: string; n: number }[]>`
+    SELECT status::text AS status, count(*)::int AS n
+      FROM complaints
+     WHERE ward::text = ANY(${wards}) AND status IN ('inspected', 'flagged', 'approved', 'rejected', 'closed')
+     GROUP BY 1`;
+  const of = new Map(rows.map((r) => [r.status, r.n]));
+  return Object.fromEntries(
+    Object.entries(WARD_TABS).map(([tab, statuses]) => [tab, statuses.reduce((sum, s) => sum + (of.get(s) ?? 0), 0)]),
+  ) as Record<WardTab, number>;
+}
+
+export async function getWardCase(wards: string[], caseId: string): Promise<WardCaseDetail | null> {
+  if (!/^\d+$/.test(caseId)) return null;
+  const sql = db();
+  const [c] = await sql<
+    Omit<WardCaseDetail, 'inspection' | 'inspection_photos' | 'open_review' | 'reviews' | 'duplicate_candidates'>[]
+  >`
+    SELECT c.id, c.tracking_number, c.status, c.source, c.description, c.ward::text AS ward,
+           c.type::text AS type, c.suggested_type::text AS suggested_type,
+           c.department::text AS department, c.severity::text AS severity,
+           c.urgency, c.urgency_model, ST_X(c.location) AS lng, ST_Y(c.location) AS lat, c.accuracy_m,
+           c.created_at, c.deadline_at, c.closed_at,
+           (c.deadline_at IS NOT NULL AND c.deadline_at < now()) AS overdue,
+           CASE WHEN o.id IS NOT NULL THEN o.staff_id || ' · ' || o.name ELSE NULL END AS officer,
+           sub.submitted_at,
+           c.flag_reason::text AS flag_reason, c.flag_note,
+           dup.tracking_number AS duplicate_of_tracking,
+           coalesce(c.caller_phone, u.whatsapp_number) AS phone, c.caller_name,
+           coalesce(c.checklist, '{}') AS checklist,
+           ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
+      FROM complaints c
+      LEFT JOIN users u ON u.id = c.citizen_id
+      LEFT JOIN users o ON o.id = c.officer_id
+      LEFT JOIN complaints dup ON dup.id = c.duplicate_of_id
+      LEFT JOIN LATERAL (
+        SELECT submitted_at FROM inspections
+         WHERE complaint_id = c.id AND submitted_at IS NOT NULL
+         ORDER BY submitted_at DESC, id DESC LIMIT 1
+      ) sub ON true
+     WHERE c.id = ${caseId} AND c.ward::text = ANY(${wards})
+       AND c.status IN ('inspected', 'flagged', 'approved', 'rejected', 'closed')`;
+  if (!c) return null;
+
+  const [inspection] = await sql<InspectionRecord[]>`
+    SELECT id, checklist_results, remarks, severity::text AS severity, estimated_cost::text AS estimated_cost,
+           supplier_ref, ai_gaps, ai_draft, ai_model, report, submitted_at, updated_at
+      FROM inspections
+     WHERE complaint_id = ${caseId} AND submitted_at IS NOT NULL
+     ORDER BY submitted_at DESC, id DESC
+     LIMIT 1`;
+
+  const inspectionPhotos = inspection
+    ? (
+        await sql<{ id: string }[]>`
+          SELECT p.id::text AS id FROM complaint_photos p JOIN inspections i ON i.id = p.inspection_id
+           WHERE p.complaint_id = ${caseId} AND p.kind = 'inspection' AND i.submitted_at IS NOT NULL
+           ORDER BY p.created_at, p.id`
+      ).map((p) => p.id)
+    : [];
+
+  const [openReview] = await sql<WardReviewRecord[]>`
+    SELECT id, decision::text AS decision, reason, order_text, duplicate_of_id,
+           NULL::text AS duplicate_of_tracking, NULL::text AS ward_officer,
+           ai_summary, ai_contradictions, ai_order_draft, ai_model, decided_at
+      FROM ward_reviews
+     WHERE complaint_id = ${caseId} AND decided_at IS NULL
+     LIMIT 1`;
+
+  const reviews = await sql<WardReviewRecord[]>`
+    SELECT wr.id, wr.decision::text AS decision, wr.reason, wr.order_text, wr.duplicate_of_id,
+           dup.tracking_number AS duplicate_of_tracking,
+           CASE WHEN wo.id IS NOT NULL THEN wo.staff_id || ' · ' || wo.name ELSE NULL END AS ward_officer,
+           wr.ai_summary, wr.ai_contradictions, wr.ai_order_draft, wr.ai_model, wr.decided_at
+      FROM ward_reviews wr
+      LEFT JOIN users wo ON wo.id = wr.ward_officer_id
+      LEFT JOIN complaints dup ON dup.id = wr.duplicate_of_id
+     WHERE wr.complaint_id = ${caseId} AND wr.decided_at IS NOT NULL
+     ORDER BY wr.decided_at DESC, wr.id DESC`;
+
+  const duplicateCandidates =
+    c.status === 'flagged'
+      ? await sql<DuplicateCandidate[]>`
+          SELECT id, tracking_number, type::text AS type, suggested_type::text AS suggested_type,
+                 status::text AS status, left(description, 120) AS description
+            FROM complaints
+           WHERE ward = ${c.ward}::ward_code AND id <> ${caseId} AND status NOT IN ('rejected', 'closed')
+           ORDER BY created_at DESC
+           LIMIT 30`
+      : [];
+
+  return {
+    ...c,
+    inspection: inspection ?? null,
+    inspection_photos: inspectionPhotos,
+    open_review: openReview ?? null,
+    reviews: [...reviews],
+    duplicate_candidates: [...duplicateCandidates],
+  };
+}
+
+type Actor = { id: string; staffId: string; wards: { code: string }[] };
+type LockedWardCase = {
+  id: string;
+  tracking_number: string;
+  status: string;
+  ward: string;
+  officer_id: string | null;
+  flag_reason: string | null;
+};
+
+export type WardActionError = 'caseInvalid' | 'reasonNeeded' | 'needOrder' | 'needDuplicate' | 'invalidDuplicate';
+export type WardActionResult = { ok: true; trackingNumber: string } | { ok: false; error: WardActionError };
+
+function onWardCase(
+  actor: Actor,
+  caseId: string,
+  from: readonly string[],
+  work: (sql: Parameters<Parameters<typeof transaction>[0]>[0], c: LockedWardCase) => Promise<WardActionResult>,
+): Promise<WardActionResult> {
+  if (!/^\d+$/.test(caseId)) return Promise.resolve({ ok: false, error: 'caseInvalid' });
+  return transaction(async (sql) => {
+    const [c] = await sql<LockedWardCase[]>`
+      SELECT id, tracking_number, status, ward::text AS ward, officer_id, flag_reason::text AS flag_reason
+        FROM complaints
+       WHERE id = ${caseId} AND ward::text = ANY(${actor.wards.map((w) => w.code)})
+       FOR UPDATE`;
+    return c && from.includes(c.status) ? work(sql, c) : { ok: false, error: 'caseInvalid' };
+  });
+}
+
+async function saveReviewRow(
+  sql: Parameters<Parameters<typeof transaction>[0]>[0],
+  params: {
+    complaintId: string;
+    inspectionId: string | null;
+    wardOfficerId: string;
+    decision: WardDecision;
+    reason: string | null;
+    orderText: string | null;
+    duplicateOfId: string | null;
+  },
+) {
+  const [open] = await sql<{ id: string; ai_order_draft: string | null }[]>`
+    SELECT id, ai_order_draft FROM ward_reviews
+     WHERE complaint_id = ${params.complaintId} AND decided_at IS NULL
+     FOR UPDATE`;
+
+  if (open) {
+    await sql`
+      UPDATE ward_reviews
+         SET inspection_id = coalesce(${params.inspectionId}, inspection_id),
+             ward_officer_id = ${params.wardOfficerId},
+             decision = ${params.decision}::ward_decision,
+             reason = ${params.reason},
+             order_text = ${params.orderText},
+             duplicate_of_id = ${params.duplicateOfId},
+             decided_at = now(),
+             updated_at = now()
+       WHERE id = ${open.id}`;
+  } else {
+    await sql`
+      INSERT INTO ward_reviews (complaint_id, inspection_id, ward_officer_id, decision, reason, order_text, duplicate_of_id, decided_at)
+      VALUES (${params.complaintId}, ${params.inspectionId}, ${params.wardOfficerId}, ${params.decision}::ward_decision,
+              ${params.reason}, ${params.orderText}, ${params.duplicateOfId}, now())`;
+  }
+  return open?.ai_order_draft ?? null;
+}
+
+async function latestInspectionId(sql: Parameters<Parameters<typeof transaction>[0]>[0], complaintId: string) {
+  const [row] = await sql<{ id: string }[]>`
+    SELECT id FROM inspections
+     WHERE complaint_id = ${complaintId} AND submitted_at IS NOT NULL
+     ORDER BY submitted_at DESC, id DESC
+     LIMIT 1`;
+  return row?.id ?? null;
+}
+
+/** Confirms order and approves an inspected case so the Field Officer can complete the work (W2). */
+export function approveWardCase(
+  actor: Actor,
+  caseId: string,
+  input: { reason: string; orderText: string },
+  address: string,
+) {
+  const orderText = input.orderText.trim().slice(0, 4000);
+  const reason = input.reason.trim().slice(0, 1000) || null;
+  if (!orderText) return Promise.resolve<WardActionResult>({ ok: false, error: 'needOrder' });
+
+  return onWardCase(actor, caseId, ['inspected'], async (sql, c) => {
+    const inspectionId = await latestInspectionId(sql, caseId);
+    const aiDraft = await saveReviewRow(sql, {
+      complaintId: caseId,
+      inspectionId,
+      wardOfficerId: actor.id,
+      decision: 'approved',
+      reason,
+      orderText,
+      duplicateOfId: null,
+    });
+    await sql`UPDATE complaints SET status = 'approved' WHERE id = ${caseId}`;
+    await record(sql, {
+      actor,
+      action: 'case_approved',
+      target: c.tracking_number,
+      old: { status: 'inspected' },
+      new: {
+        ...(reason && { reason }),
+        order: orderText,
+        ...(aiDraft !== null && { ai_order_edited: orderText !== aiDraft }),
+      },
+      address,
+    });
+    return { ok: true, trackingNumber: c.tracking_number };
+  });
+}
+
+/** Returns an inspected case to the assigned Field Officer for re-inspection (W2, D39). */
+export function returnWardCaseToField(actor: Actor, caseId: string, reasonRaw: string, address: string) {
+  const reason = reasonRaw.trim().slice(0, 500);
+  if (!reason) return Promise.resolve<WardActionResult>({ ok: false, error: 'reasonNeeded' });
+
+  return onWardCase(actor, caseId, ['inspected'], async (sql, c) => {
+    if (!c.officer_id) return { ok: false, error: 'caseInvalid' };
+    const [officer] = await sql<{ staff_id: string }[]>`SELECT staff_id FROM users WHERE id = ${c.officer_id}`;
+    const inspectionId = await latestInspectionId(sql, caseId);
+    await saveReviewRow(sql, {
+      complaintId: caseId,
+      inspectionId,
+      wardOfficerId: actor.id,
+      decision: 'returned',
+      reason,
+      orderText: null,
+      duplicateOfId: null,
+    });
+    await sql`UPDATE complaints SET status = 'assigned', ward_return_reason = ${reason} WHERE id = ${caseId}`;
+    await record(sql, {
+      actor,
+      action: 'ward_returned',
+      target: c.tracking_number,
+      old: { status: 'inspected', ...(officer && { officer: officer.staff_id }) },
+      new: { ...(officer && { officer: officer.staff_id }), reason },
+      address,
+    });
+    return { ok: true, trackingNumber: c.tracking_number };
+  });
+}
+
+/** Rejects an inspected case as not justified with a reason and confirmed order (W2, D38, D42). */
+export function rejectWardCase(
+  actor: Actor,
+  caseId: string,
+  input: { reason: string; orderText: string },
+  address: string,
+) {
+  const reason = input.reason.trim().slice(0, 1000);
+  const orderText = input.orderText.trim().slice(0, 4000);
+  if (!reason) return Promise.resolve<WardActionResult>({ ok: false, error: 'reasonNeeded' });
+  if (!orderText) return Promise.resolve<WardActionResult>({ ok: false, error: 'needOrder' });
+
+  return onWardCase(actor, caseId, ['inspected'], async (sql, c) => {
+    const inspectionId = await latestInspectionId(sql, caseId);
+    const aiDraft = await saveReviewRow(sql, {
+      complaintId: caseId,
+      inspectionId,
+      wardOfficerId: actor.id,
+      decision: 'rejected',
+      reason,
+      orderText,
+      duplicateOfId: null,
+    });
+    await sql`UPDATE complaints SET status = 'rejected', closed_at = now() WHERE id = ${caseId}`;
+    await record(sql, {
+      actor,
+      action: 'case_rejected',
+      target: c.tracking_number,
+      old: { status: 'inspected' },
+      new: {
+        reason,
+        order: orderText,
+        ...(aiDraft !== null && { ai_order_edited: orderText !== aiDraft }),
+      },
+      address,
+    });
+    return { ok: true, trackingNumber: c.tracking_number };
+  });
+}
+
+/** Closes a Complaint-Officer-flagged case (K3: duplicate, other agency, spam, other) with an order (D38, D42). */
+export function closeFlaggedCase(
+  actor: Actor,
+  caseId: string,
+  input: { reason: string; orderText: string; duplicateOf: string },
+  address: string,
+) {
+  const reason = input.reason.trim().slice(0, 1000);
+  const orderText = input.orderText.trim().slice(0, 4000);
+  const duplicateOf = input.duplicateOf.trim();
+  if (!reason) return Promise.resolve<WardActionResult>({ ok: false, error: 'reasonNeeded' });
+  if (!orderText) return Promise.resolve<WardActionResult>({ ok: false, error: 'needOrder' });
+
+  return onWardCase(actor, caseId, ['flagged'], async (sql, c) => {
+    if (c.flag_reason === 'duplicate' && !duplicateOf) {
+      return { ok: false, error: 'needDuplicate' };
+    }
+
+    let dupId: string | null = null;
+    let dupTracking: string | null = null;
+    if (duplicateOf) {
+      if (!/^\d+$/.test(duplicateOf) || duplicateOf === caseId) {
+        return { ok: false, error: 'invalidDuplicate' };
+      }
+      const [dup] = await sql<{ id: string; tracking_number: string }[]>`
+        SELECT id, tracking_number FROM complaints
+         WHERE id = ${duplicateOf} AND ward = ${c.ward}::ward_code AND id <> ${caseId}`;
+      if (!dup) return { ok: false, error: 'invalidDuplicate' };
+      dupId = dup.id;
+      dupTracking = dup.tracking_number;
+    }
+
+    await saveReviewRow(sql, {
+      complaintId: caseId,
+      inspectionId: null,
+      wardOfficerId: actor.id,
+      decision: 'flag_closed',
+      reason,
+      orderText,
+      duplicateOfId: dupId,
+    });
+    await sql`
+      UPDATE complaints SET status = 'closed', duplicate_of_id = ${dupId}, closed_at = now()
+       WHERE id = ${caseId}`;
+    await record(sql, {
+      actor,
+      action: 'flag_closed',
+      target: c.tracking_number,
+      old: { status: 'flagged', flag_reason: c.flag_reason },
+      new: {
+        flag_reason: c.flag_reason,
+        ...(dupTracking && { duplicate_of: dupTracking }),
+        reason,
+        order: orderText,
+      },
+      address,
+    });
+    return { ok: true, trackingNumber: c.tracking_number };
+  });
+}
+
+/** Sends a wrongly flagged case back to the Complaint Officer queue (D39). */
+export function returnFlaggedCaseToRouting(actor: Actor, caseId: string, reasonRaw: string, address: string) {
+  const reason = reasonRaw.trim().slice(0, 500);
+  if (!reason) return Promise.resolve<WardActionResult>({ ok: false, error: 'reasonNeeded' });
+
+  return onWardCase(actor, caseId, ['flagged'], async (sql, c) => {
+    await saveReviewRow(sql, {
+      complaintId: caseId,
+      inspectionId: null,
+      wardOfficerId: actor.id,
+      decision: 'flag_returned',
+      reason,
+      orderText: null,
+      duplicateOfId: null,
+    });
+    await sql`
+      UPDATE complaints
+         SET status = 'returned', return_reason = ${reason}, flag_reason = NULL, flag_note = NULL
+       WHERE id = ${caseId}`;
+    await record(sql, {
+      actor,
+      action: 'flag_returned',
+      target: c.tracking_number,
+      old: { status: 'flagged', flag_reason: c.flag_reason },
+      new: { reason },
+      address,
+    });
+    return { ok: true, trackingNumber: c.tracking_number };
+  });
+}

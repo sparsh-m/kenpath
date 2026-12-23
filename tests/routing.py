@@ -126,7 +126,8 @@ def main():
     check(case(low, 'status, flag_reason') == 'flagged|other_agency', 'a case can be flagged for the Ward Officer')
     co.post('/complaint-officer', stale + [('id', case(low, 'id'))] + list(good.items()))
     check(case(low, 'status') == 'flagged', 'a flagged case can no longer be assigned by the Complaint Officer')
-    check('closed' not in psql('SELECT unnest(enum_range(NULL::complaint_status))'), 'there is no way to close a case')
+    flagged_card = card(co.get('/complaint-officer?tab=flagged')[2], low)
+    check('<form' not in flagged_card, 'Complaint Officer has no close action on flagged cases')
 
     psql(f"UPDATE complaints SET status = 'returned' WHERE tracking_number = '{high}'")  # field inspection will do this
     act(co, 'queue', high, 'name="officer"', **good)

@@ -1,0 +1,98 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
+import { clientAddress, requireRole } from '@/lib/auth/staff';
+import {
+  approveWardCase,
+  closeFlaggedCase,
+  rejectWardCase,
+  returnFlaggedCaseToRouting,
+  returnWardCaseToField,
+  type WardActionError,
+} from '@/lib/ward';
+
+export type WardFormState = {
+  error?: WardActionError;
+};
+
+const text = (form: FormData, name: string) => String(form.get(name) ?? '').trim();
+
+export async function approve(_: WardFormState, form: FormData): Promise<WardFormState> {
+  const staff = await requireRole('ward_officer');
+  const caseId = text(form, 'id');
+  const res = await approveWardCase(
+    staff,
+    caseId,
+    { reason: text(form, 'reason'), orderText: text(form, 'orderText') },
+    await clientAddress(),
+  );
+  if (!res.ok) return { error: res.error };
+
+  revalidatePath('/ward-officer');
+  revalidatePath(`/ward-officer/${caseId}`);
+  revalidatePath('/field-officer');
+  redirect(`/ward-officer?approved=${res.trackingNumber}`);
+}
+
+export async function returnToField(_: WardFormState, form: FormData): Promise<WardFormState> {
+  const staff = await requireRole('ward_officer');
+  const caseId = text(form, 'id');
+  const res = await returnWardCaseToField(staff, caseId, text(form, 'reason'), await clientAddress());
+  if (!res.ok) return { error: res.error };
+
+  revalidatePath('/ward-officer');
+  revalidatePath(`/ward-officer/${caseId}`);
+  revalidatePath('/field-officer');
+  revalidatePath(`/field-officer/${caseId}`);
+  redirect(`/ward-officer?returned=${res.trackingNumber}`);
+}
+
+export async function reject(_: WardFormState, form: FormData): Promise<WardFormState> {
+  const staff = await requireRole('ward_officer');
+  const caseId = text(form, 'id');
+  const res = await rejectWardCase(
+    staff,
+    caseId,
+    { reason: text(form, 'reason'), orderText: text(form, 'orderText') },
+    await clientAddress(),
+  );
+  if (!res.ok) return { error: res.error };
+
+  revalidatePath('/ward-officer');
+  revalidatePath(`/ward-officer/${caseId}`);
+  redirect(`/ward-officer?rejected=${res.trackingNumber}`);
+}
+
+export async function closeFlagged(_: WardFormState, form: FormData): Promise<WardFormState> {
+  const staff = await requireRole('ward_officer');
+  const caseId = text(form, 'id');
+  const res = await closeFlaggedCase(
+    staff,
+    caseId,
+    {
+      reason: text(form, 'reason'),
+      orderText: text(form, 'orderText'),
+      duplicateOf: text(form, 'duplicateOf'),
+    },
+    await clientAddress(),
+  );
+  if (!res.ok) return { error: res.error };
+
+  revalidatePath('/ward-officer');
+  revalidatePath(`/ward-officer/${caseId}`);
+  revalidatePath('/complaint-officer');
+  redirect(`/ward-officer?tab=flagged&closed=${res.trackingNumber}`);
+}
+
+export async function returnFlagged(_: WardFormState, form: FormData): Promise<WardFormState> {
+  const staff = await requireRole('ward_officer');
+  const caseId = text(form, 'id');
+  const res = await returnFlaggedCaseToRouting(staff, caseId, text(form, 'reason'), await clientAddress());
+  if (!res.ok) return { error: res.error };
+
+  revalidatePath('/ward-officer');
+  revalidatePath(`/ward-officer/${caseId}`);
+  revalidatePath('/complaint-officer');
+  redirect(`/ward-officer?tab=flagged&routed=${res.trackingNumber}`);
+}

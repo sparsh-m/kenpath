@@ -64,6 +64,8 @@ export async function inspect(_: InspectionFormState, form: FormData): Promise<I
   revalidatePath(`/field-officer/${caseId}`);
   if (submit) {
     revalidatePath('/complaint-officer');
+    revalidatePath('/ward-officer');
+    revalidatePath(`/ward-officer/${caseId}`);
     redirect(`/field-officer?submitted=${res.trackingNumber}`);
   }
   return { saved: true };

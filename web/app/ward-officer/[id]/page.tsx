@@ -1,0 +1,286 @@
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { requireRole } from '@/lib/auth/staff';
+import { db } from '@/lib/db';
+import { formatCaseHistory, getCaseHistoryRows } from '@/lib/history';
+import { getI18n } from '@/lib/i18n';
+import { getWardCase } from '@/lib/ward';
+import { CaseHistory } from '../../case-history';
+import { PointMap } from '../../complaint-officer/point-map';
+import { FlaggedDecisionForms, InspectedDecisionForms } from './decision-form';
+
+export default async function WardCasePage({ params }: { params: Promise<{ id: string }> }) {
+  const staff = await requireRole('ward_officer');
+  const { id } = await params;
+  const wards = staff.wards.map((w) => w.code);
+  const c = await getWardCase(wards, id);
+  if (!c) notFound();
+
+  const { t, name, checklistItem, lang } = await getI18n();
+  const sql = db();
+  const [types, departments, wardRows, historyByTarget] = await Promise.all([
+    sql<{ code: string; name: string }[]>`SELECT code, name FROM complaint_types`,
+    sql<{ code: string; name: string }[]>`SELECT code, name FROM departments`,
+    sql<{ code: string; name: string }[]>`SELECT code, name FROM wards`,
+    getCaseHistoryRows([c.tracking_number]),
+  ]);
+
+  const typeMap = new Map(types.map((x) => [x.code, name('complaint_types', x.code, x.name)]));
+  const deptMap = new Map(departments.map((d) => [d.code, name('departments', d.code, d.name)]));
+  const wardMap = new Map(wardRows.map((w) => [w.code, name('wards', w.code, w.name)]));
+  const time = new Intl.DateTimeFormat(lang === 'mr' ? 'mr-IN-u-nu-latn' : 'en-GB', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Asia/Kolkata',
+  });
+
+  const historyItems = formatCaseHistory(historyByTarget[c.tracking_number] ?? [], {
+    t: t as never,
+    typeName: (code) => typeMap.get(code) ?? code,
+    departmentName: (code) => deptMap.get(code) ?? code,
+    formatTime: (d) => time.format(d),
+  });
+
+  const title = c.type
+    ? (typeMap.get(c.type) ?? c.type)
+    : c.suggested_type
+      ? `${t('suggested')}: ${typeMap.get(c.suggested_type) ?? c.suggested_type}`
+      : t('typeNotKnown');
+
+  const backHref =
+    c.status === 'flagged'
+      ? '/ward-officer?tab=flagged'
+      : c.status === 'inspected'
+        ? '/ward-officer'
+        : '/ward-officer?tab=decided';
+
+  const contradictions = Array.isArray(c.open_review?.ai_contradictions)
+    ? c.open_review.ai_contradictions.filter((x): x is string => typeof x === 'string' && x.length > 0)
+    : [];
+
+  const checklistLabels = c.checklist.map((item) => ({
+    raw: item,
+    label: checklistItem(item),
+    checked: Boolean(c.inspection?.checklist_results?.find((x) => x.item === item)?.checked),
+    note: c.inspection?.checklist_results?.find((x) => x.item === item)?.note ?? '',
+  }));
+
+  const labelKeys = [
+    'approveHeading', 'orderText', 'optionalReason', 'approveAction',
+    'returnFoHeading', 'returnFoReason', 'returnFoAction',
+    'rejectHeading', 'rejectReason', 'rejectAction',
+    'closeFlaggedHeading', 'duplicateOf', 'noDuplicate', 'closeReason', 'closeFlaggedAction',
+    'returnCoHeading', 'returnCoReason', 'returnCoAction',
+    'caseInvalid', 'reasonNeeded', 'needOrder', 'needDuplicate', 'invalidDuplicate',
+  ] as const;
+  const formLabels = Object.fromEntries(labelKeys.map((k) => [k, t(k)])) as Record<(typeof labelKeys)[number], string>;
+
+  const candidateOptions = c.duplicate_candidates.map((cand) => {
+    const candType = cand.type
+      ? (typeMap.get(cand.type) ?? cand.type)
+      : cand.suggested_type
+        ? (typeMap.get(cand.suggested_type) ?? cand.suggested_type)
+        : t('typeNotKnown');
+    return {
+      id: cand.id,
+      label: `${cand.tracking_number} · ${candType}${cand.description ? ` — ${cand.description}` : ''}`,
+    };
+  });
+
+  const latestReview = c.reviews[0] ?? null;
+
+  return (
+    <div className="space-y-6">
+      <Link href={backHref} prefetch={false} className="underline">
+        {t('back')}
+      </Link>
+
+      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {c.overdue && c.status !== 'approved' && c.status !== 'rejected' && c.status !== 'closed' && (
+            <span className="rounded-full bg-red-600 px-2.5 py-0.5 font-semibold text-white">{t('overdue')}</span>
+          )}
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">{c.tracking_number}</span>
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">{t(c.source)}</span>
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">{t(`status_${c.status}` as never)}</span>
+        </div>
+        <h1 className="text-2xl font-bold">{title}</h1>
+        <p className="text-sm text-slate-600">
+          {wardMap.get(c.ward) ?? c.ward}
+          {c.department ? ` · ${deptMap.get(c.department) ?? c.department}` : ''}
+          {c.severity ? ` · ${t('severity')}: ${t(c.severity)}` : ''}
+        </p>
+        {c.officer && (
+          <p className="text-sm text-slate-600">
+            {t('fieldOfficer')}: {c.officer}
+          </p>
+        )}
+        {c.deadline_at && (
+          <p className={`text-sm ${c.overdue ? 'font-semibold text-red-700' : 'text-slate-600'}`}>
+            {t('deadline')}: {time.format(c.deadline_at)}
+          </p>
+        )}
+        {(c.caller_name || c.phone) && <p className="text-sm">{[c.caller_name, c.phone].filter(Boolean).join(' · ')}</p>}
+        {c.accuracy_m !== null && <p className="text-sm text-slate-600">{t('accuracy', { n: c.accuracy_m })}</p>}
+        {c.description && <p className="whitespace-pre-line">{c.description}</p>}
+
+        {c.photos.length > 0 ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {c.photos.map((p) => (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img key={p} src={`/photos/${p}`} alt={t('photo')} className="max-h-72 w-full rounded-md bg-slate-100 object-contain" />
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-slate-500">{t('noPhoto')}</p>
+        )}
+
+        <PointMap lng={c.lng} lat={c.lat} failed={t('mapFailed')} />
+      </section>
+
+      {c.flag_reason && (
+        <section className="space-y-1 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950">
+          <h2 className="font-bold">{t('flaggedByComplaintOfficer')}</h2>
+          <p className="text-sm">
+            {t('flagReason')}: <strong>{t(c.flag_reason)}</strong>
+          </p>
+          {c.flag_note && <p className="text-sm">{c.flag_note}</p>}
+        </section>
+      )}
+
+      {c.inspection && (
+        <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <h2 className="text-lg font-bold">{t('submittedInspection')}</h2>
+          {c.inspection.submitted_at && (
+            <p className="text-sm text-slate-600">
+              {t('submittedAt')}: {time.format(c.inspection.submitted_at)}
+            </p>
+          )}
+          <p className="text-sm">
+            {t('severity')}: <strong>{t(c.inspection.severity)}</strong>
+            {c.inspection.estimated_cost !== null && ` · ${t('estimatedCost')}: ₹${c.inspection.estimated_cost}`}
+            {c.inspection.supplier_ref && ` · ${t('supplierRef')}: ${c.inspection.supplier_ref}`}
+          </p>
+          {checklistLabels.length > 0 && (
+            <div>
+              <h3 className="text-sm font-semibold">{t('checklist')}</h3>
+              <ul className="mt-1 space-y-1 text-sm">
+                {checklistLabels.map((item) => (
+                  <li key={item.raw}>
+                    {item.checked ? '☑' : '☐'} {item.label}
+                    {item.note ? ` — ${item.note}` : ''}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {c.inspection.remarks && (
+            <div>
+              <h3 className="text-sm font-semibold">{t('remarks')}</h3>
+              <p className="whitespace-pre-line text-sm">{c.inspection.remarks}</p>
+            </div>
+          )}
+          {c.inspection.report && (
+            <div>
+              <h3 className="text-sm font-semibold">{t('inspectionReport')}</h3>
+              <p className="whitespace-pre-line text-sm">{c.inspection.report}</p>
+            </div>
+          )}
+          {c.inspection_photos.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-3">
+              {c.inspection_photos.map((p) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={p} src={`/photos/${p}`} alt={t('inspectionPhotos')} className="h-40 w-full rounded-md object-cover" />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {c.status === 'inspected' && (
+        <section className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <h2 className="font-semibold">{t('aiWardSummaryHeading')}</h2>
+          {c.open_review?.ai_summary ? (
+            <p className="whitespace-pre-line text-sm">{c.open_review.ai_summary}</p>
+          ) : (
+            <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">{t('aiWardHookNotice')}</p>
+          )}
+          {contradictions.length > 0 && (
+            <div>
+              <h3 className="text-sm font-semibold text-amber-900">{t('aiContradictionsHeading')}</h3>
+              <ul className="list-disc pl-5 text-sm text-amber-900">
+                {contradictions.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
+
+      {c.status === 'inspected' && (
+        <InspectedDecisionForms caseId={c.id} initialOrder={c.open_review?.ai_order_draft ?? ''} labels={formLabels} />
+      )}
+
+      {c.status === 'flagged' && (
+        <FlaggedDecisionForms
+          caseId={c.id}
+          flagReason={c.flag_reason}
+          candidates={candidateOptions}
+          labels={formLabels}
+        />
+      )}
+
+      {(c.status === 'approved' || c.status === 'rejected' || c.status === 'closed') && latestReview && (
+        <section className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <h2 className="text-lg font-bold">{t('wardDecisionHeading')}</h2>
+          {latestReview.decision && (
+            <p className="text-sm font-semibold">{t(`decision_${latestReview.decision}`)}</p>
+          )}
+          {latestReview.decided_at && (
+            <p className="text-sm text-slate-600">
+              {t('decidedAt')}: {time.format(latestReview.decided_at)}
+              {latestReview.ward_officer ? ` · ${latestReview.ward_officer}` : ''}
+            </p>
+          )}
+          {latestReview.duplicate_of_tracking && (
+            <p className="text-sm">
+              {t('duplicateOf')}: <strong>{latestReview.duplicate_of_tracking}</strong>
+            </p>
+          )}
+          {latestReview.reason && (
+            <div>
+              <h3 className="text-sm font-semibold">{t('decisionReason')}</h3>
+              <p className="whitespace-pre-line text-sm">{latestReview.reason}</p>
+            </div>
+          )}
+          {latestReview.order_text && (
+            <div>
+              <h3 className="text-sm font-semibold">{t('orderText')}</h3>
+              <p className="whitespace-pre-line text-sm">{latestReview.order_text}</p>
+            </div>
+          )}
+        </section>
+      )}
+
+      {c.status === 'inspected' && c.reviews.length > 0 && (
+        <section className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <h2 className="text-sm font-semibold text-slate-700">{t('previousWardReviews')}</h2>
+          <ul className="space-y-2 text-sm">
+            {c.reviews.map((rev) => (
+              <li key={rev.id} className="rounded border border-slate-200 p-2">
+                {rev.decision && <span className="font-semibold">{t(`decision_${rev.decision}`)}</span>}
+                {rev.decided_at && <span className="text-slate-500"> · {time.format(rev.decided_at)}</span>}
+                {rev.reason && <p className="mt-1 text-slate-700">{rev.reason}</p>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <CaseHistory items={historyItems} heading={t('caseHistory')} />
+      </section>
+    </div>
+  );
+}

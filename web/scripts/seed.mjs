@@ -125,6 +125,31 @@ try {
     await sql`
       UPDATE complaints SET status = 'flagged', flag_reason = 'other_agency', flag_note = 'Looks like a railway premises.'
        WHERE id IN (SELECT id FROM complaints WHERE urgency_model = 'demo' AND ward = 'K/W' AND status = 'filed' ORDER BY id LIMIT 1)`;
+    const [inspected] = await sql`
+      UPDATE complaints c SET status = 'inspected', type = 'garbage_not_lifted', department = 'solid_waste', severity = 'medium',
+             officer_id = u.id, assigned_at = now() - interval '6 hours', checklist = cat.checklist,
+             deadline_at = c.created_at + make_interval(hours => t.deadline_hours)
+        FROM users u, complaint_types t JOIN categories cat ON cat.code = t.category
+       WHERE u.role = 'field_officer' AND u.department = t.department AND t.code = 'garbage_not_lifted'
+         AND c.id IN (SELECT id FROM complaints WHERE urgency_model = 'demo' AND ward = 'K/W' AND status = 'filed' ORDER BY id LIMIT 1)
+      RETURNING c.id, c.officer_id, c.checklist`;
+    if (inspected) {
+      const inspPhoto = placeholder([40, 140, 90]);
+      const inspPhotoId = randomUUID();
+      await mkdir(uploads, { recursive: true });
+      await writeFile(`${uploads}/${inspPhotoId}`, inspPhoto);
+      const checklistResults = inspected.checklist.map((item) => ({ item, checked: true }));
+      const [insp] = await sql`
+        INSERT INTO inspections (complaint_id, officer_id, checklist_results, remarks, severity, estimated_cost, report, submitted_at)
+        VALUES (${inspected.id}, ${inspected.officer_id}, ${sql.json(checklistResults)},
+                'Waste pile blocking corner bin; compactor vehicle requested.', 'medium', 1200,
+                'Site inspected; garbage lifting crew and vehicle deployment required.', now() - interval '1 hour')
+        RETURNING id`;
+      await sql`
+        INSERT INTO complaint_photos (id, complaint_id, content_type, bytes, sha256, kind, inspection_id, uploaded_by)
+        VALUES (${inspPhotoId}, ${inspected.id}, 'image/png', ${inspPhoto.length},
+                ${createHash('sha256').update(inspPhoto).digest()}, 'inspection', ${insp.id}, ${inspected.officer_id})`;
+    }
   }
   console.log(`Demo staff are present; their password is ${PASSWORD}.`);
 } finally {

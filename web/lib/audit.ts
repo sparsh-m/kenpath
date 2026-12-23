@@ -5,7 +5,8 @@ export type AuditAction =
   | 'password_changed' | 'password_reset' | 'account_created' | 'account_activated' | 'account_deactivated'
   | 'complaint_filed' | 'type_suggested'
   | 'complaint_registered' | 'case_assigned' | 'case_held' | 'case_resumed' | 'case_flagged'
-  | 'inspection_submitted' | 'case_returned';
+  | 'inspection_submitted' | 'case_returned'
+  | 'case_approved' | 'ward_returned' | 'case_rejected' | 'flag_closed' | 'flag_returned';
 
 export type AuditEntry = {
   actor: { id: string; staffId: string } | null;

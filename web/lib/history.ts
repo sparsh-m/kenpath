@@ -117,6 +117,33 @@ export function formatCaseHistory(rows: CaseHistoryRow[], ctx: FormatCtx): Histo
       const reason = str(n.reason);
       const note = str(n.note);
       if (reason) details.push(`${ctx.t(reason as never)}${note ? ` · ${note}` : ''}`);
+    } else if (r.action === 'case_approved' || r.action === 'case_rejected') {
+      const reason = str(n.reason);
+      const order = str(n.order);
+      if (reason) details.push(`${ctx.t('decisionReason' as never)}: ${reason}`);
+      if (order) details.push(`${ctx.t('orderText' as never)}: ${order}`);
+      if (n.ai_order_edited === true) {
+        details.push(ctx.t('aiOrderEdited' as never));
+      } else if (n.ai_order_edited === false) {
+        details.push(ctx.t('aiOrderKept' as never));
+      }
+    } else if (r.action === 'ward_returned') {
+      const officer = str(n.officer);
+      const reason = str(n.reason);
+      if (officer) details.push(`${ctx.t('fieldOfficer' as never)}: ${officer}`);
+      if (reason) details.push(`${ctx.t('returnReason' as never)}: ${reason}`);
+    } else if (r.action === 'flag_closed') {
+      const flagReason = str(n.flag_reason);
+      const duplicateOf = str(n.duplicate_of);
+      const reason = str(n.reason);
+      const order = str(n.order);
+      if (flagReason) details.push(ctx.t(flagReason as never));
+      if (duplicateOf) details.push(`${ctx.t('duplicateOf' as never)}: ${duplicateOf}`);
+      if (reason) details.push(`${ctx.t('decisionReason' as never)}: ${reason}`);
+      if (order) details.push(`${ctx.t('orderText' as never)}: ${order}`);
+    } else if (r.action === 'flag_returned') {
+      const reason = str(n.reason);
+      if (reason) details.push(`${ctx.t('returnReason' as never)}: ${reason}`);
     }
 
     return {

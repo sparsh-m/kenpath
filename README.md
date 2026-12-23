@@ -1,6 +1,6 @@
 # WardPravah
 
-A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules), staff sign-in with roles, an administrator panel with an audit log, citizen complaint filing, routing by the Complaint Officer, field inspection by the Field Officer, per-case history, and a screen listing the complaint types, all in Marathi and English. Ward Officers cannot review cases yet.
+A Marathi-first civic complaint workflow for Mumbai's wards. So far this repository holds the database (schema, seed data and a catalogue of civic rules), staff sign-in with roles, an administrator panel with an audit log, citizen complaint filing, routing by the Complaint Officer, field inspection by the Field Officer, Ward Officer review and decision, per-case history, and a screen listing the complaint types, all in Marathi and English. Completion photo closure (`F5`) comes next.
 
 ## Run
 
@@ -55,7 +55,11 @@ Sign in as `CO001`. Complaints in the officer's wards appear as cards, most urge
 
 ## Field inspection
 
-Sign in as `FO001`. Assigned cases appear in `/field-officer`, overdue first and then by urgency. Open a case to see its photos, map location, checklist and case history, save a draft or submit the inspection report with inspection photos, remarks, severity and estimated cost (working without AI), or return a wrongly routed case to the Complaint Officer.
+Sign in as `FO001`. Assigned cases appear in `/field-officer`, overdue first and then by urgency. Open a case to see its photos, map location, checklist and case history, save a draft or submit the inspection report with inspection photos, remarks, severity and estimated cost (working without AI), or return a wrongly routed case to the Complaint Officer. Cases returned by a Ward Officer reappear with the Ward Officer's note and the earlier submission for reference.
+
+## Ward review
+
+Sign in as `WO001` (K/West) or `WO002` (G/North). Inspected and flagged cases in the officer's wards appear in `/ward-officer`. Open a case to review citizen and inspection photos, checklist results, cost estimate, and case history, then approve with a confirmed order, return to the Field Officer for more inspection, reject with a reason and order, or resolve flagged cases (close with duplicate linking or return to the Complaint Officer).
 
 ## Audit log
 

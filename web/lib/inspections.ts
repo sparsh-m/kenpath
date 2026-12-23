@@ -28,6 +28,7 @@ export type FieldCaseSummary = {
   deadline_at: Date | null;
   overdue: boolean;
   has_draft: boolean;
+  ward_return_reason: string | null;
   submitted_at: Date | null;
   photos: string[];
 };
@@ -57,6 +58,8 @@ export type FieldCaseDetail = FieldCaseSummary & {
   checklist: string[];
   inspection: InspectionRecord | null;
   inspection_photos: string[];
+  prior_inspection: InspectionRecord | null;
+  prior_photos: string[];
 };
 
 /** Assigned cases ordered overdue first, then highest urgency, then earliest deadline (F1, X4). */
@@ -67,6 +70,7 @@ export async function listFieldCases(officerId: string, wards: string[], tab: Fi
            c.urgency, c.urgency_model, c.created_at, c.assigned_at, c.deadline_at,
            (c.deadline_at IS NOT NULL AND c.deadline_at < now()) AS overdue,
            (draft.id IS NOT NULL) AS has_draft,
+           c.ward_return_reason,
            sub.submitted_at,
            ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
       FROM complaints c
@@ -102,12 +106,13 @@ export async function countFieldCases(officerId: string, wards: string[]) {
 export async function getFieldCase(officerId: string, wards: string[], caseId: string): Promise<FieldCaseDetail | null> {
   if (!/^\d+$/.test(caseId)) return null;
   const sql = db();
-  const [c] = await sql<Omit<FieldCaseDetail, 'inspection' | 'inspection_photos' | 'has_draft' | 'submitted_at'>[]>`
+  const [c] = await sql<Omit<FieldCaseDetail, 'inspection' | 'inspection_photos' | 'prior_inspection' | 'prior_photos' | 'has_draft' | 'submitted_at'>[]>`
     SELECT c.id, c.tracking_number, c.status, c.source, c.description, c.ward::text AS ward,
            c.type::text AS type, c.department::text AS department, c.severity::text AS severity,
            c.urgency, c.urgency_model, ST_X(c.location) AS lng, ST_Y(c.location) AS lat, c.accuracy_m,
            c.created_at, c.assigned_at, c.deadline_at,
            (c.deadline_at IS NOT NULL AND c.deadline_at < now()) AS overdue,
+           c.ward_return_reason,
            coalesce(c.caller_phone, u.whatsapp_number) AS phone, c.caller_name,
            coalesce(c.checklist, '{}') AS checklist,
            ARRAY(SELECT id::text FROM complaint_photos WHERE complaint_id = c.id AND kind = 'complaint' ORDER BY created_at, id) AS photos
@@ -126,21 +131,51 @@ export async function getFieldCase(officerId: string, wards: string[], caseId: s
      ORDER BY submitted_at DESC NULLS FIRST, id DESC
      LIMIT 1`;
 
-  const inspectionPhotos = inspection
+  const [priorInspection] =
+    c.status === 'assigned'
+      ? await sql<InspectionRecord[]>`
+          SELECT id, checklist_results, remarks, severity::text AS severity, estimated_cost::text AS estimated_cost,
+                 supplier_ref, ai_gaps, ai_draft, ai_model, report, submitted_at, updated_at
+            FROM inspections
+           WHERE complaint_id = ${caseId} AND officer_id = ${officerId} AND submitted_at IS NOT NULL
+           ORDER BY submitted_at DESC, id DESC
+           LIMIT 1`
+      : [];
+
+  const inspectionPhotos =
+    c.status === 'inspected'
+      ? (
+          await sql<{ id: string }[]>`
+            SELECT p.id::text AS id FROM complaint_photos p JOIN inspections i ON i.id = p.inspection_id
+             WHERE p.complaint_id = ${caseId} AND p.kind = 'inspection' AND i.submitted_at IS NOT NULL
+             ORDER BY p.created_at, p.id`
+        ).map((p) => p.id)
+      : inspection
+        ? (
+            await sql<{ id: string }[]>`
+              SELECT id::text AS id FROM complaint_photos
+               WHERE inspection_id = ${inspection.id} AND kind = 'inspection'
+               ORDER BY created_at, id`
+          ).map((p) => p.id)
+        : [];
+
+  const priorPhotos = priorInspection
     ? (
         await sql<{ id: string }[]>`
-          SELECT id::text AS id FROM complaint_photos
-           WHERE inspection_id = ${inspection.id} AND kind = 'inspection'
-           ORDER BY created_at, id`
+          SELECT p.id::text AS id FROM complaint_photos p JOIN inspections i ON i.id = p.inspection_id
+           WHERE p.complaint_id = ${caseId} AND p.kind = 'inspection' AND i.submitted_at IS NOT NULL
+           ORDER BY p.created_at, p.id`
       ).map((p) => p.id)
     : [];
 
   return {
     ...c,
     has_draft: Boolean(inspection && !inspection.submitted_at),
-    submitted_at: inspection?.submitted_at ?? null,
+    submitted_at: inspection?.submitted_at ?? priorInspection?.submitted_at ?? null,
     inspection: inspection ?? null,
     inspection_photos: inspectionPhotos,
+    prior_inspection: priorInspection ?? null,
+    prior_photos: priorPhotos,
   };
 }
 
@@ -219,7 +254,12 @@ export async function saveOrSubmitInspection(params: {
 
         const totalPhotos = existing + photos.length;
         if (totalPhotos > MAX_PHOTOS) return { ok: false, error: 'tooManyPhotos' };
-        if (submit && totalPhotos < 1) return { ok: false, error: 'needInspectionPhoto' };
+        const [{ prior }] = submit
+          ? await sql<{ prior: number }[]>`
+              SELECT count(*)::int AS prior FROM complaint_photos p JOIN inspections i ON i.id = p.inspection_id
+               WHERE p.complaint_id = ${caseId} AND p.kind = 'inspection' AND i.submitted_at IS NOT NULL`
+          : [{ prior: 0 }];
+        if (submit && totalPhotos + prior < 1) return { ok: false, error: 'needInspectionPhoto' };
 
         const checklist = c.checklist ?? [];
         const checklistResults: ChecklistEntry[] = checklist.map((item, i) => {
@@ -259,7 +299,7 @@ export async function saveOrSubmitInspection(params: {
 
         if (submit) {
           await sql`
-            UPDATE complaints SET status = 'inspected', severity = ${input.severity}::severity
+            UPDATE complaints SET status = 'inspected', severity = ${input.severity}::severity, ward_return_reason = NULL
              WHERE id = ${caseId}`;
           const done = checklistResults.filter((x) => x.checked).length;
           await record(sql, {
@@ -270,7 +310,7 @@ export async function saveOrSubmitInspection(params: {
             new: {
               severity: input.severity,
               estimated_cost: input.estimatedCost,
-              photos: totalPhotos,
+              photos: totalPhotos + prior,
               checklist_done: done,
               checklist_total: checklistResults.length,
               ...(draft?.ai_draft !== null && draft?.ai_draft !== undefined && { ai_draft_edited: report !== draft.ai_draft }),
@@ -329,7 +369,7 @@ export async function returnCase(actor: Actor, caseId: string, reason: string, a
            AND p.kind = 'inspection' AND i.officer_id = ${actor.id} AND i.submitted_at IS NULL
          RETURNING p.id::text AS id`;
       await sql`
-        UPDATE complaints SET status = 'returned', officer_id = NULL, assigned_at = NULL, return_reason = ${clean}
+        UPDATE complaints SET status = 'returned', officer_id = NULL, assigned_at = NULL, return_reason = ${clean}, ward_return_reason = NULL
          WHERE id = ${caseId}`;
       await record(sql, {
         actor,

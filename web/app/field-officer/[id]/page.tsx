@@ -42,12 +42,13 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
     formatTime: (d) => time.format(d),
   });
 
+  const activeInspection = c.inspection ?? c.prior_inspection;
   const isStreetlight = c.type === 'light_not_working' || c.type === 'dark_stretch_pole';
   const checklistLabels = c.checklist.map((item) => ({
     raw: item,
     label: checklistItem(item),
-    checked: Boolean(c.inspection?.checklist_results?.find((x) => x.item === item)?.checked),
-    note: c.inspection?.checklist_results?.find((x) => x.item === item)?.note ?? '',
+    checked: Boolean(activeInspection?.checklist_results?.find((x) => x.item === item)?.checked),
+    note: activeInspection?.checklist_results?.find((x) => x.item === item)?.note ?? '',
   }));
 
   const labelKeys = [
@@ -99,6 +100,38 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
 
       {c.status === 'assigned' ? (
         <>
+          {c.ward_return_reason && (
+            <section role="status" className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950">
+              <p className="font-semibold">{t('returnedByWard')}</p>
+              <p className="mt-1 text-sm">{c.ward_return_reason}</p>
+            </section>
+          )}
+
+          {c.prior_inspection && (
+            <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <h2 className="text-lg font-bold">{t('previousInspection')}</h2>
+              {c.prior_inspection.submitted_at && (
+                <p className="text-sm text-slate-600">
+                  {t('submittedAt')}: {time.format(c.prior_inspection.submitted_at)}
+                </p>
+              )}
+              <p className="text-sm">
+                {t('severity')}: <strong>{t(c.prior_inspection.severity)}</strong>
+                {c.prior_inspection.estimated_cost !== null && ` · ${t('estimatedCost')}: ₹${c.prior_inspection.estimated_cost}`}
+                {c.prior_inspection.supplier_ref && ` · ${t('supplierRef')}: ${c.prior_inspection.supplier_ref}`}
+              </p>
+              {c.prior_inspection.report && <p className="whitespace-pre-line text-sm">{c.prior_inspection.report}</p>}
+              {c.prior_photos.length > 0 && (
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {c.prior_photos.map((p) => (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img key={p} src={`/photos/${p}`} alt={t('inspectionPhotos')} className="h-36 w-full rounded-md object-cover" />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
           {c.inspection_photos.length > 0 && (
             <section className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <h2 className="font-semibold">{t('uploadedInspectionPhotos')}</h2>
@@ -123,11 +156,11 @@ export default async function FieldCasePage({ params }: { params: Promise<{ id: 
             checklist={checklistLabels}
             existingPhotosCount={c.inspection_photos.length}
             initial={{
-              remarks: c.inspection?.remarks ?? '',
-              severity: c.inspection?.severity ?? c.severity,
-              estimatedCost: c.inspection?.estimated_cost ?? '0',
-              supplierRef: c.inspection?.supplier_ref ?? '',
-              report: c.inspection?.report ?? '',
+              remarks: activeInspection?.remarks ?? '',
+              severity: activeInspection?.severity ?? c.severity,
+              estimatedCost: activeInspection?.estimated_cost ?? '0',
+              supplierRef: activeInspection?.supplier_ref ?? '',
+              report: activeInspection?.report ?? '',
             }}
             showSupplierRef={isStreetlight}
             labels={Object.fromEntries(labelKeys.map((k) => [k, t(k)])) as Record<(typeof labelKeys)[number], string>}

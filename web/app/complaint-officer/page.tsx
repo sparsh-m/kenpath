@@ -55,15 +55,21 @@ export default async function ComplaintOfficer({ searchParams }: { searchParams:
     source: t(r.source),
     description: r.description,
     contact: r.phone || r.caller_name ? [r.caller_name, r.phone].filter(Boolean).join(' · ') : null,
-    facts: [
-      r.status === 'returned' && (r.return_reason ? `${t('returnedCase')}: ${r.return_reason}` : t('returnedCase')),
-      r.accuracy_m !== null && t('accuracy', { n: r.accuracy_m }),
-      r.severity && `${t('severity')}: ${t(r.severity as 'low')}`,
-      r.officer && `${t('fieldOfficer')}: ${r.officer}`,
-      r.deadline_at && `${t('deadline')}: ${time.format(r.deadline_at)}`,
-      r.hold_reason && r.status === 'on_hold' && `${t('holdReason')}: ${r.hold_reason}`,
-      r.flag_reason && `${t('flagReason')}: ${t(r.flag_reason)} · ${r.flag_note}`,
-    ].filter((f): f is string => Boolean(f)),
+    facts: (() => {
+      const lastReturn = [...(historyByTarget[r.tracking_number] ?? [])]
+        .reverse()
+        .find((h) => h.action === 'case_returned' || h.action === 'flag_returned');
+      const returnPrefix = lastReturn?.action === 'flag_returned' ? t('returnedByWard') : t('returnedCase');
+      return [
+        r.status === 'returned' && (r.return_reason ? `${returnPrefix}: ${r.return_reason}` : returnPrefix),
+        r.accuracy_m !== null && t('accuracy', { n: r.accuracy_m }),
+        r.severity && `${t('severity')}: ${t(r.severity as 'low')}`,
+        r.officer && `${t('fieldOfficer')}: ${r.officer}`,
+        r.deadline_at && `${t('deadline')}: ${time.format(r.deadline_at)}`,
+        r.hold_reason && r.status === 'on_hold' && `${t('holdReason')}: ${r.hold_reason}`,
+        r.flag_reason && `${t('flagReason')}: ${t(r.flag_reason)} · ${r.flag_note}`,
+      ].filter((f): f is string => Boolean(f));
+    })(),
     history: formatCaseHistory(historyByTarget[r.tracking_number] ?? [], {
       t: t as never,
       typeName: (code) => typeName.get(code) ?? code,
